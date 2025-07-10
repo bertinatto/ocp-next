@@ -9,15 +9,15 @@ import (
 func updateDependencies(workTree string) error {
 	deps := [][]string{
 		{"github.com/onsi/ginkgo/v2=github.com/openshift/onsi-ginkgo/v2", "v2.21-openshift-4.20"},
-		{"github.com/openshift/api=github.com/bertinatto/api", "bump-v1.33"},
-		{"github.com/openshift/client-go=github.com/bertinatto/client-go", "bump-v1.33"},
-		{"github.com/openshift/library-go=github.com/bertinatto/library-go", "bump-v1.33"},
-		{"github.com/openshift/apiserver-library-go=github.com/bertinatto/apiserver-library-go", "bump-v1.33"},
+		// {"github.com/openshift/api=github.com/bertinatto/api", "bump-v1.33"},
+		// {"github.com/openshift/client-go=github.com/bertinatto/client-go", "bump-v1.33"},
+		// {"github.com/openshift/library-go=github.com/bertinatto/library-go", "bump-v1.33"},
+		// {"github.com/openshift/apiserver-library-go=github.com/bertinatto/apiserver-library-go", "bump-v1.33"},
 		// FIXME
-		// {"github.com/openshift/api", "latest"},
-		// {"github.com/openshift/client-go", "latest"},
-		// {"github.com/openshift/library-go", "latest"},
-		// {"github.com/openshift/apiserver-library-go", "latest"},
+		{"github.com/openshift/api", "926605d3338b808c9fea75aa860a304cf628dd94"},
+		{"github.com/openshift/client-go", "396b36f983ee66eb8d368767cbec950fe4aa70c0"},
+		{"github.com/openshift/library-go", "73c7662bc565a14ab39c05b4d46b45e86b5191f0"},
+		{"github.com/openshift/apiserver-library-go", "f0d44ef6e53b49bd864c035752191a85b293af14"},
 		// Kevin
 		// {"github.com/openshift/api=github.com/kevinrizza/api-1", "update-to-1.33"},
 		// {"github.com/openshift/client-go=github.com/kevinrizza/client-go", "update-kube-1.33"},
@@ -38,7 +38,7 @@ func updateDependencies(workTree string) error {
 			"--env", "GOPROXY=direct",
 			"--env", "OS_RUN_WITHOUT_DOCKER=yes",
 			"--env", "FORCE_HOST_GO=1",
-			"registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.24-nofips-openshift-4.19",
+			"registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.24-openshift-4.20",
 			"hack/pin-dependency.sh",
 			dep,
 			version,
@@ -66,7 +66,7 @@ func updateVendor(workTree string) error {
 		// "--env", "GOPROXY=direct",
 		"--env", "OS_RUN_WITHOUT_DOCKER=yes",
 		"--env", "FORCE_HOST_GO=1",
-		"registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.24-nofips-openshift-4.19",
+		"registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.24-openshift-4.20",
 		"hack/update-vendor.sh")
 	cmd.Dir = workTree
 	cmd.Stdin = os.Stdin
@@ -102,7 +102,7 @@ func updateGenerated(workTree string) error {
 			"--env", "OS_RUN_WITHOUT_DOCKER=yes",
 			"--env", "FORCE_HOST_GO=1",
 			"--env", "PATH=/opt/google/protobuf/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/go/bin:/go/k8s.io/kubernetes/third_party/etcd:/go/k8s.io/kubernetes/third_party/protoc",
-			"registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.24-nofips-openshift-4.19",
+			"registry.ci.openshift.org/openshift/release:rhel-9-release-golang-1.24-openshift-4.20",
 			"make", "update"),
 	}
 	for _, cmd := range cmds {
