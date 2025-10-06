@@ -1,0 +1,51 @@
+From 577c5e44c8db8c613e7ff190191506288dd3421a Mon Sep 17 00:00:00 2001
+From: Swarup Ghosh <swghosh@redhat.com>
+Date: Fri, 15 Mar 2024 18:41:09 +0530
+Subject: [PATCH] UPSTREAM: <carry>: Add openshift feature gates to
+ kube-apiserver - inject openshift feature gates into pkg/features
+
+Signed-off-by: Swarup Ghosh <swghosh@redhat.com>
+---
+ pkg/features/kube_features.go      |  1 +
+ pkg/features/openshift_features.go | 17 +++++++++++++++++
+ 2 files changed, 18 insertions(+)
+ create mode 100644 pkg/features/openshift_features.go
+
+diff --git a/pkg/features/kube_features.go b/pkg/features/kube_features.go
+index e58108ae9b4..a3b55db585a 100644
+--- a/pkg/features/kube_features.go
++++ b/pkg/features/kube_features.go
+@@ -2070,6 +2070,7 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
+ }
+ 
+ func init() {
++	registerOpenshiftFeatures()
+ 	runtime.Must(utilfeature.DefaultMutableFeatureGate.AddVersioned(defaultVersionedKubernetesFeatureGates))
+ 	runtime.Must(zpagesfeatures.AddFeatureGates(utilfeature.DefaultMutableFeatureGate))
+ 
+diff --git a/pkg/features/openshift_features.go b/pkg/features/openshift_features.go
+new file mode 100644
+index 00000000000..96c0bc7469c
+--- /dev/null
++++ b/pkg/features/openshift_features.go
+@@ -0,0 +1,17 @@
++package features
++
++import (
++	"k8s.io/apimachinery/pkg/util/version"
++	"k8s.io/component-base/featuregate"
++)
++
++var RouteExternalCertificate featuregate.Feature = "RouteExternalCertificate"
++var MinimumKubeletVersion featuregate.Feature = "MinimumKubeletVersion"
++
++// registerOpenshiftFeatures injects openshift-specific feature gates
++func registerOpenshiftFeatures() {
++	// Introduced in 4.16
++	defaultVersionedKubernetesFeatureGates[RouteExternalCertificate] = featuregate.VersionedSpecs{
++		{Version: version.MustParse("1.29"), Default: false, PreRelease: featuregate.Alpha},
++	}
++}
+-- 
+2.51.0
+

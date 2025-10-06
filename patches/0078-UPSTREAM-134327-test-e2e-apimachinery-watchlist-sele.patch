@@ -1,0 +1,26 @@
+From d8cc89e9582fd4448f8d2c4d570b5e69a27e8b81 Mon Sep 17 00:00:00 2001
+From: Lukasz Szaszkiewicz <lukasz.szaszkiewicz@gmail.com>
+Date: Mon, 29 Sep 2025 13:36:38 +0200
+Subject: [PATCH] UPSTREAM: 134327: test/e2e/apimachinery/watchlist: select
+ only wellknown secrets for table test
+
+---
+ test/e2e/apimachinery/watchlist.go | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/test/e2e/apimachinery/watchlist.go b/test/e2e/apimachinery/watchlist.go
+index 889efecc688..d1a850d8066 100644
+--- a/test/e2e/apimachinery/watchlist.go
++++ b/test/e2e/apimachinery/watchlist.go
+@@ -227,7 +227,7 @@ var _ = SIGDescribe("API Streaming (aka. WatchList)", framework.WithFeatureGate(
+ 		framework.ExpectNoError(err)
+ 		dynamicClient := dynamic.New(restClient)
+ 
+-		opts, hasPreparedOptions, err := watchlist.PrepareWatchListOptionsFromListOptions(metav1.ListOptions{})
++		opts, hasPreparedOptions, err := watchlist.PrepareWatchListOptionsFromListOptions(metav1.ListOptions{LabelSelector: "watchlist=true"})
+ 		framework.ExpectNoError(err)
+ 		gomega.Expect(hasPreparedOptions).To(gomega.BeTrueBecause("it should be possible to prepare watchlist opts from an empty ListOptions"))
+ 
+-- 
+2.51.0
+

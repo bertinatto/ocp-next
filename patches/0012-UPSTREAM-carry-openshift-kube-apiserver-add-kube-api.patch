@@ -1,4 +1,4 @@
-From ba5ce64e376d006938e7681099f36f6883ff3e1f Mon Sep 17 00:00:00 2001
+From 6f3949b4297db11df04d953a5a138447bc4dcb1a Mon Sep 17 00:00:00 2001
 From: David Eads <deads@redhat.com>
 Date: Thu, 29 Oct 2020 13:55:56 +0100
 Subject: [PATCH] UPSTREAM: <carry>: openshift-kube-apiserver: add
@@ -261,7 +261,7 @@ index d23127e9b03..7e1341f904e 100644
  	return fss
  }
 diff --git a/cmd/kube-apiserver/app/server.go b/cmd/kube-apiserver/app/server.go
-index 042ddc9714a..897ee1fe972 100644
+index 71ebb317461..08c6e165a20 100644
 --- a/cmd/kube-apiserver/app/server.go
 +++ b/cmd/kube-apiserver/app/server.go
 @@ -25,6 +25,10 @@ import (
@@ -273,9 +273,9 @@ index 042ddc9714a..897ee1fe972 100644
 +	"k8s.io/kubernetes/openshift-kube-apiserver/openshiftkubeapiserver"
 +
  	"github.com/spf13/cobra"
+ 
  	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
- 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
-@@ -98,6 +102,39 @@ cluster's shared state through which all other components interact.`,
+@@ -100,6 +104,39 @@ cluster's shared state through which all other components interact.`,
  			}
  			cliflag.PrintFlags(fs)
  
@@ -316,7 +316,7 @@ index 042ddc9714a..897ee1fe972 100644
  			completedOptions, err := s.Complete(ctx)
  			if err != nil {
 diff --git a/pkg/controlplane/apiserver/config.go b/pkg/controlplane/apiserver/config.go
-index 1d48ad02bd6..fd156402ccc 100644
+index b81cb296876..6c2093071f9 100644
 --- a/pkg/controlplane/apiserver/config.go
 +++ b/pkg/controlplane/apiserver/config.go
 @@ -25,6 +25,10 @@ import (
@@ -330,7 +330,7 @@ index 1d48ad02bd6..fd156402ccc 100644
  	"k8s.io/apimachinery/pkg/api/meta"
  	"k8s.io/apimachinery/pkg/runtime"
  	utilnet "k8s.io/apimachinery/pkg/util/net"
-@@ -139,6 +143,8 @@ func BuildGenericConfig(
+@@ -144,6 +148,8 @@ func BuildGenericConfig(
  	// on a fast local network
  	genericConfig.LoopbackClientConfig.DisableCompression = true
  
@@ -339,7 +339,7 @@ index 1d48ad02bd6..fd156402ccc 100644
  	kubeClientConfig := genericConfig.LoopbackClientConfig
  	clientgoExternalClient, err := clientgoclientset.NewForConfig(kubeClientConfig)
  	if err != nil {
-@@ -364,6 +370,15 @@ func CreateConfig(
+@@ -373,6 +379,15 @@ func CreateConfig(
  	if err != nil {
  		return nil, nil, fmt.Errorf("failed to create real dynamic external client: %w", err)
  	}
@@ -356,18 +356,18 @@ index 1d48ad02bd6..fd156402ccc 100644
  		genericConfig,
  		versionedInformers,
 diff --git a/pkg/kubeapiserver/authorizer/config.go b/pkg/kubeapiserver/authorizer/config.go
-index 7a778ebd867..d3b35416469 100644
+index c0d433aa10e..ca6c86b9cf9 100644
 --- a/pkg/kubeapiserver/authorizer/config.go
 +++ b/pkg/kubeapiserver/authorizer/config.go
-@@ -35,6 +35,7 @@ import (
- 	utilfeature "k8s.io/apiserver/pkg/util/feature"
+@@ -36,6 +36,7 @@ import (
  	versionedinformers "k8s.io/client-go/informers"
- 	resourceinformers "k8s.io/client-go/informers/resource/v1beta1"
+ 	certinformersv1alpha1 "k8s.io/client-go/informers/certificates/v1alpha1"
+ 	resourceinformers "k8s.io/client-go/informers/resource/v1"
 +	"k8s.io/kubernetes/openshift-kube-apiserver/authorization/scopeauthorizer"
  	"k8s.io/kubernetes/pkg/auth/authorizer/abac"
  	"k8s.io/kubernetes/pkg/auth/nodeidentifier"
  	"k8s.io/kubernetes/pkg/features"
-@@ -126,6 +127,9 @@ func (config Config) New(ctx context.Context, serverID string) (authorizer.Autho
+@@ -136,6 +137,9 @@ func (config Config) New(ctx context.Context, serverID string) (authorizer.Autho
  				&rbac.ClusterRoleGetter{Lister: config.VersionedInformerFactory.Rbac().V1().ClusterRoles().Lister()},
  				&rbac.ClusterRoleBindingLister{Lister: config.VersionedInformerFactory.Rbac().V1().ClusterRoleBindings().Lister()},
  			)
@@ -406,7 +406,7 @@ index 00000000000..8a095efcf98
 +	skipSystemMastersAuthorizer = true
 +}
 diff --git a/pkg/kubeapiserver/authorizer/reload.go b/pkg/kubeapiserver/authorizer/reload.go
-index 2e3525686bd..381765d81c3 100644
+index e559153bfa4..9b54eef65b3 100644
 --- a/pkg/kubeapiserver/authorizer/reload.go
 +++ b/pkg/kubeapiserver/authorizer/reload.go
 @@ -27,6 +27,8 @@ import (
@@ -449,7 +449,7 @@ index 2e3525686bd..381765d81c3 100644
  
  	for _, configuredAuthorizer := range authzConfig.Authorizers {
  		// Keep cases in sync with constant list in k8s.io/kubernetes/pkg/kubeapiserver/authorizer/modes/modes.go.
-@@ -161,8 +166,15 @@ func (r *reloadableAuthorizerResolver) newForConfig(authzConfig *authzconfig.Aut
+@@ -169,8 +174,15 @@ func (r *reloadableAuthorizerResolver) newForConfig(authzConfig *authzconfig.Aut
  			if r.rbacAuthorizer == nil {
  				return nil, nil, fmt.Errorf("authorizer type RBAC is not allowed if it was not enabled at initial server startup")
  			}
@@ -467,7 +467,7 @@ index 2e3525686bd..381765d81c3 100644
  			return nil, nil, fmt.Errorf("unknown authorization mode %s specified", configuredAuthorizer.Type)
  		}
 diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/controller_policy.go b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/controller_policy.go
-index ec9cea0314f..273c3b5e1ac 100644
+index eecbaf3520d..0e9ff907c94 100644
 --- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/controller_policy.go
 +++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/controller_policy.go
 @@ -160,6 +160,7 @@ func buildControllerRoles() ([]rbacv1.ClusterRole, []rbacv1.ClusterRoleBinding)
@@ -558,10 +558,10 @@ index 00000000000..8f91d44c9c8
 +	return bindings
 +}
 diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go
-index 2ec187937c0..f73cdaf1aad 100644
+index 447b0bc2e99..33686191ec2 100644
 --- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go
 +++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go
-@@ -275,8 +275,8 @@ func NodeRules() []rbacv1.PolicyRule {
+@@ -280,8 +280,8 @@ func NodeRules() []rbacv1.PolicyRule {
  	return nodePolicyRules
  }
  
@@ -572,7 +572,7 @@ index 2ec187937c0..f73cdaf1aad 100644
  	monitoringRules := []rbacv1.PolicyRule{
  		rbacv1helpers.NewRule("get").URLs(
  			"/metrics", "/metrics/slis",
-@@ -655,7 +655,7 @@ func ClusterRoles() []rbacv1.ClusterRole {
+@@ -668,7 +668,7 @@ func ClusterRoles() []rbacv1.ClusterRole {
  const systemNodeRoleName = "system:node"
  
  // ClusterRoleBindings return default rolebindings to the default roles
@@ -582,10 +582,10 @@ index 2ec187937c0..f73cdaf1aad 100644
  		rbacv1helpers.NewClusterBinding("cluster-admin").Groups(user.SystemPrivilegedGroup).BindingOrDie(),
  		rbacv1helpers.NewClusterBinding("system:monitoring").Groups(user.MonitoringGroup).BindingOrDie(),
 diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/controller-roles.yaml b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/controller-roles.yaml
-index e00024f4da6..5a7e4c6687a 100644
+index 2cf50ff0876..05d82619046 100644
 --- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/controller-roles.yaml
 +++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/controller-roles.yaml
-@@ -520,6 +520,12 @@ items:
+@@ -511,6 +511,12 @@ items:
      - list
      - update
      - watch
@@ -598,7 +598,7 @@ index e00024f4da6..5a7e4c6687a 100644
    - apiGroups:
      - ""
      - events.k8s.io
-@@ -571,6 +577,12 @@ items:
+@@ -561,6 +567,12 @@ items:
      - list
      - update
      - watch
@@ -625,5 +625,5 @@ literal 0
 HcmV?d00001
 
 -- 
-2.49.0
+2.51.0
 

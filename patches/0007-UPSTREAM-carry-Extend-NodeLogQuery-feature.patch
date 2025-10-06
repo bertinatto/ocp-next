@@ -1,4 +1,4 @@
-From fc15f560589f254a64f57a3cacf0f9982deef8ad Mon Sep 17 00:00:00 2001
+From 973f949121a2ea3e7d7a6189fec4e8e9349ab779 Mon Sep 17 00:00:00 2001
 From: Aravindh Puthiyaparambil <aravindh@redhat.com>
 Date: Wed, 12 Apr 2023 10:46:15 -0700
 Subject: [PATCH] UPSTREAM: <carry>: Extend NodeLogQuery feature
@@ -16,19 +16,19 @@ command. This was incorrectly being passed with the "since" value.
  pkg/features/kube_features_test.go            |   4 +
  .../apis/config/validation/validation_test.go |   2 +
  pkg/kubelet/kubelet.go                        |   7 +-
- pkg/kubelet/kubelet_server_journal.go         | 111 +++++++++++++++---
+ pkg/kubelet/kubelet_server_journal.go         | 110 +++++++++++++++---
  pkg/kubelet/kubelet_server_journal_linux.go   |  23 +++-
  pkg/kubelet/kubelet_server_journal_test.go    |  53 ++++++---
- pkg/kubelet/kubelet_server_journal_windows.go |  13 +-
+ pkg/kubelet/kubelet_server_journal_windows.go |  13 ++-
  .../cmd/feature_gates.go                      |   3 +
  .../reference/versioned_feature_list.yaml     |   4 +-
- 10 files changed, 177 insertions(+), 47 deletions(-)
+ 10 files changed, 177 insertions(+), 46 deletions(-)
 
 diff --git a/pkg/features/kube_features.go b/pkg/features/kube_features.go
-index b92deb5e7f9..62b8a40f96b 100644
+index cf5d933767a..e58108ae9b4 100644
 --- a/pkg/features/kube_features.go
 +++ b/pkg/features/kube_features.go
-@@ -1539,8 +1539,8 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
+@@ -1504,8 +1504,8 @@ var defaultVersionedKubernetesFeatureGates = map[featuregate.Feature]featuregate
  	},
  
  	NodeLogQuery: {
@@ -55,10 +55,10 @@ index 29a147b288a..3967c294257 100644
  			t.Errorf("The alpha feature gate %q is switched on by default", feature)
  		}
 diff --git a/pkg/kubelet/apis/config/validation/validation_test.go b/pkg/kubelet/apis/config/validation/validation_test.go
-index 75fccec60ec..74cd96b31f7 100644
+index 6787f88df5c..58320681bf7 100644
 --- a/pkg/kubelet/apis/config/validation/validation_test.go
 +++ b/pkg/kubelet/apis/config/validation/validation_test.go
-@@ -396,6 +396,7 @@ func TestValidateKubeletConfiguration(t *testing.T) {
+@@ -388,6 +388,7 @@ func TestValidateKubeletConfiguration(t *testing.T) {
  			conf.CrashLoopBackOff = kubeletconfig.CrashLoopBackOffConfig{
  				MaxContainerRestartPeriod: &metav1.Duration{Duration: 0 * time.Second},
  			}
@@ -66,7 +66,7 @@ index 75fccec60ec..74cd96b31f7 100644
  			return conf
  		},
  		errMsg: "invalid configuration: CrashLoopBackOff.MaxContainerRestartPeriod (got: 0 seconds) must be set between 1s and 300s",
-@@ -620,6 +621,7 @@ func TestValidateKubeletConfiguration(t *testing.T) {
+@@ -601,6 +602,7 @@ func TestValidateKubeletConfiguration(t *testing.T) {
  		}, {
  			name: "enableSystemLogQuery is enabled without NodeLogQuery feature gate",
  			configure: func(conf *kubeletconfig.KubeletConfiguration) *kubeletconfig.KubeletConfiguration {
@@ -75,10 +75,10 @@ index 75fccec60ec..74cd96b31f7 100644
  				return conf
  			},
 diff --git a/pkg/kubelet/kubelet.go b/pkg/kubelet/kubelet.go
-index 71068f0e7ed..594ac395457 100644
+index 600a006f054..8da1e0eb92e 100644
 --- a/pkg/kubelet/kubelet.go
 +++ b/pkg/kubelet/kubelet.go
-@@ -1724,16 +1724,13 @@ func (kl *Kubelet) Run(updates <-chan kubetypes.PodUpdate) {
+@@ -1739,16 +1739,13 @@ func (kl *Kubelet) Run(updates <-chan kubetypes.PodUpdate) {
  					http.Error(w, errs.ToAggregate().Error(), http.StatusBadRequest)
  					return
  				} else if nlq != nil {
@@ -98,19 +98,18 @@ index 71068f0e7ed..594ac395457 100644
  						return
  					}
 diff --git a/pkg/kubelet/kubelet_server_journal.go b/pkg/kubelet/kubelet_server_journal.go
-index 27c3421b883..460be616fb6 100644
+index bedfe6003de..cecc6529a9b 100644
 --- a/pkg/kubelet/kubelet_server_journal.go
 +++ b/pkg/kubelet/kubelet_server_journal.go
-@@ -35,7 +35,7 @@ import (
+@@ -34,6 +34,7 @@ import (
+ 	"strings"
  	"time"
  
- 	securejoin "github.com/cyphar/filepath-securejoin"
--
 +	"k8s.io/apimachinery/pkg/util/sets"
  	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
  	"k8s.io/apimachinery/pkg/util/validation/field"
  )
-@@ -54,6 +54,7 @@ var (
+@@ -52,6 +53,7 @@ var (
  	// character cannot be used to create invalid sequences. This is intended as a broad defense against malformed
  	// input that could cause an escape.
  	reServiceNameUnsafeCharacters = regexp.MustCompile(`[^a-zA-Z\-_.:0-9@]+`)
@@ -118,7 +117,7 @@ index 27c3421b883..460be616fb6 100644
  )
  
  // journalServer returns text output from the OS specific service logger to view
-@@ -114,6 +115,19 @@ type options struct {
+@@ -112,6 +114,19 @@ type options struct {
  	// Pattern filters log entries by the provided regex pattern. On Linux nodes, this pattern will be read as a
  	// PCRE2 regex, on Windows nodes it will be read as a PowerShell regex. Support for this is implementation specific.
  	Pattern string
@@ -138,7 +137,7 @@ index 27c3421b883..460be616fb6 100644
  }
  
  // newNodeLogQuery parses query values and converts all known options into nodeLogQuery
-@@ -122,7 +136,7 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
+@@ -120,7 +135,7 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
  	var nlq nodeLogQuery
  	var err error
  
@@ -147,7 +146,7 @@ index 27c3421b883..460be616fb6 100644
  	if len(queries) > 0 {
  		for _, q := range queries {
  			// The presence of / or \ is a hint that the query is for a log file. If the query is for foo.log without a
-@@ -134,11 +148,20 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
+@@ -132,11 +147,20 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
  			}
  		}
  	}
@@ -164,13 +163,13 @@ index 27c3421b883..460be616fb6 100644
  	// Prevent specifying  an empty or blank space query.
  	// Example: kubectl get --raw /api/v1/nodes/$node/proxy/logs?query="   "
 -	if ok && (len(nlq.Files) == 0 && len(nlq.Services) == 0) {
--		allErrs = append(allErrs, field.Invalid(field.NewPath("query"), queries, "query cannot be empty"))
+-		allErrs = append(allErrs, field.Invalid(field.NewPath("query"), queries, "may not be empty"))
 +	if (okQuery || okUnit) && (len(nlq.Files) == 0 && len(nlq.Services) == 0) {
 +		allErrs = append(allErrs, field.Invalid(field.NewPath("unit"), queries, "unit cannot be empty"))
  	}
  
  	var sinceTime time.Time
-@@ -176,6 +199,9 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
+@@ -174,6 +198,9 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
  
  	var tailLines int
  	tailLinesValue := query.Get("tailLines")
@@ -180,7 +179,7 @@ index 27c3421b883..460be616fb6 100644
  	if len(tailLinesValue) > 0 {
  		tailLines, err = strconv.Atoi(tailLinesValue)
  		if err != nil {
-@@ -186,18 +212,31 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
+@@ -184,18 +211,31 @@ func newNodeLogQuery(query url.Values) (*nodeLogQuery, field.ErrorList) {
  	}
  
  	pattern := query.Get("pattern")
@@ -216,7 +215,7 @@ index 27c3421b883..460be616fb6 100644
  	return &nlq, allErrs
  }
  
-@@ -219,14 +258,13 @@ func validateServices(services []string) field.ErrorList {
+@@ -217,14 +257,13 @@ func validateServices(services []string) field.ErrorList {
  func (n *nodeLogQuery) validate() field.ErrorList {
  	allErrs := validateServices(n.Services)
  	switch {
@@ -232,8 +231,8 @@ index 27c3421b883..460be616fb6 100644
 +	case len(n.Files) == 1 && !reflect.DeepEqual(n.options, options{}):
  		allErrs = append(allErrs, field.Invalid(field.NewPath("query"), n.Files, "cannot specify file with options"))
  	case len(n.Files) == 1:
- 		if fullLogFilename, err := securejoin.SecureJoin(nodeLogDir, n.Files[0]); err != nil {
-@@ -258,6 +296,35 @@ func (n *nodeLogQuery) validate() field.ErrorList {
+ 		if root, err := os.OpenRoot(nodeLogDir); err != nil {
+@@ -260,6 +299,35 @@ func (n *nodeLogQuery) validate() field.ErrorList {
  		allErrs = append(allErrs, field.Invalid(field.NewPath("pattern"), n.Pattern, err.Error()))
  	}
  
@@ -269,7 +268,7 @@ index 27c3421b883..460be616fb6 100644
  	return allErrs
  }
  
-@@ -280,11 +347,8 @@ func (n *nodeLogQuery) copyForBoot(ctx context.Context, w io.Writer, previousBoo
+@@ -282,11 +350,8 @@ func (n *nodeLogQuery) copyForBoot(ctx context.Context, w io.Writer, previousBoo
  		return
  	}
  	nativeLoggers, fileLoggers := n.splitNativeVsFileLoggers(ctx)
@@ -282,7 +281,7 @@ index 27c3421b883..460be616fb6 100644
  		fmt.Fprintf(w, "\noptions present and query resolved to log files for %v\ntry without specifying options\n",
  			fileLoggers)
  		return
-@@ -292,7 +356,11 @@ func (n *nodeLogQuery) copyForBoot(ctx context.Context, w io.Writer, previousBoo
+@@ -294,7 +359,11 @@ func (n *nodeLogQuery) copyForBoot(ctx context.Context, w io.Writer, previousBoo
  
  	if len(fileLoggers) > 0 {
  		copyFileLogs(ctx, w, fileLoggers)
@@ -294,7 +293,7 @@ index 27c3421b883..460be616fb6 100644
  }
  
  // splitNativeVsFileLoggers checks if each service logs to native OS logs or to a file and returns a list of services
-@@ -414,3 +482,16 @@ func safeServiceName(s string) error {
+@@ -440,3 +509,16 @@ func safeServiceName(s string) error {
  	}
  	return nil
  }
@@ -312,10 +311,10 @@ index 27c3421b883..460be616fb6 100644
 +	return fmt.Errorf("date must be a relative time of the form '(+|-)[0-9]+(s|m|h|d)' or a date in 'YYYY-MM-DD HH:MM:SS' form")
 +}
 diff --git a/pkg/kubelet/kubelet_server_journal_linux.go b/pkg/kubelet/kubelet_server_journal_linux.go
-index bf550e6b946..f0104fd1bf7 100644
+index 156320e770b..15a72024aac 100644
 --- a/pkg/kubelet/kubelet_server_journal_linux.go
 +++ b/pkg/kubelet/kubelet_server_journal_linux.go
-@@ -40,14 +40,20 @@ func getLoggingCmd(n *nodeLogQuery, services []string) (cmd string, args []strin
+@@ -35,14 +35,20 @@ func getLoggingCmd(n *nodeLogQuery, services []string) (cmd string, args []strin
  	args = []string{
  		"--utc",
  		"--no-pager",
@@ -340,7 +339,7 @@ index bf550e6b946..f0104fd1bf7 100644
  	if n.TailLines != nil {
  		args = append(args, "--pager-end", fmt.Sprintf("--lines=%d", *n.TailLines))
  	}
-@@ -58,12 +64,21 @@ func getLoggingCmd(n *nodeLogQuery, services []string) (cmd string, args []strin
+@@ -53,12 +59,21 @@ func getLoggingCmd(n *nodeLogQuery, services []string) (cmd string, args []strin
  	}
  	if len(n.Pattern) > 0 {
  		args = append(args, "--grep="+n.Pattern)
@@ -526,7 +525,7 @@ index ffe2df1772d..f55620de02f 100644
  	}
  
 diff --git a/test/compatibility_lifecycle/cmd/feature_gates.go b/test/compatibility_lifecycle/cmd/feature_gates.go
-index f8833200e4f..b5ea9204d47 100644
+index 8800f0d8aca..15aaae4bfcd 100644
 --- a/test/compatibility_lifecycle/cmd/feature_gates.go
 +++ b/test/compatibility_lifecycle/cmd/feature_gates.go
 @@ -268,6 +268,9 @@ func verifyFeatureRemoval(featureList []featureInfo, baseFeatureList []featureIn
@@ -540,10 +539,10 @@ index f8833200e4f..b5ea9204d47 100644
  			if spec.PreRelease == "Alpha" && spec.Default {
  				return fmt.Errorf("alpha feature %s cannot be enabled by default", f.Name)
 diff --git a/test/compatibility_lifecycle/reference/versioned_feature_list.yaml b/test/compatibility_lifecycle/reference/versioned_feature_list.yaml
-index 141f80d0c68..ed068c34f7e 100644
+index 4040893383c..fd3ca8715fc 100644
 --- a/test/compatibility_lifecycle/reference/versioned_feature_list.yaml
 +++ b/test/compatibility_lifecycle/reference/versioned_feature_list.yaml
-@@ -935,11 +935,11 @@
+@@ -1061,11 +1061,11 @@
      version: "1.33"
  - name: NodeLogQuery
    versionedSpecs:
@@ -558,5 +557,5 @@ index 141f80d0c68..ed068c34f7e 100644
      preRelease: Beta
      version: "1.30"
 -- 
-2.49.0
+2.51.0
 

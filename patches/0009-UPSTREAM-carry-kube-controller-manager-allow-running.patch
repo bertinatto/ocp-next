@@ -1,4 +1,4 @@
-From 039ac937c2e1eeaebc6cd2d58b2b868161db9866 Mon Sep 17 00:00:00 2001
+From c1ac57847857b5fd8ec1cc565cebc26c40922f1f Mon Sep 17 00:00:00 2001
 From: David Eads <deads@redhat.com>
 Date: Thu, 29 Oct 2020 13:55:56 +0100
 Subject: [PATCH] UPSTREAM: <carry>: kube-controller-manager: allow running
@@ -100,10 +100,10 @@ index 00000000000..a7112d003d4
 +	KubeDefaultProjectNodeSelector      string
 +}
 diff --git a/cmd/kube-controller-manager/app/controllermanager.go b/cmd/kube-controller-manager/app/controllermanager.go
-index 822f334c94c..8f420a49779 100644
+index 3f380fa1b7d..284c4ef4185 100644
 --- a/cmd/kube-controller-manager/app/controllermanager.go
 +++ b/cmd/kube-controller-manager/app/controllermanager.go
-@@ -140,6 +140,11 @@ controller, and serviceaccounts controller.`,
+@@ -141,6 +141,11 @@ controller, and serviceaccounts controller.`,
  				return err
  			}
  
@@ -115,7 +115,7 @@ index 822f334c94c..8f420a49779 100644
  			// add feature enablement metrics
  			fg := s.ComponentGlobalsRegistry.FeatureGateFor(basecompatibility.DefaultKubeComponent)
  			fg.(featuregate.MutableFeatureGate).AddMetrics()
-@@ -376,6 +381,8 @@ func Run(ctx context.Context, c *config.CompletedConfig) error {
+@@ -379,6 +384,8 @@ func Run(ctx context.Context, c *config.CompletedConfig) error {
  
  // ControllerContext defines the context object for controller
  type ControllerContext struct {
@@ -124,7 +124,7 @@ index 822f334c94c..8f420a49779 100644
  	// ClientBuilder will provide a client for this controller to use
  	ClientBuilder clientbuilder.ControllerClientBuilder
  
-@@ -620,7 +627,12 @@ func CreateControllerContext(ctx context.Context, s *config.CompletedConfig, roo
+@@ -623,7 +630,12 @@ func CreateControllerContext(ctx context.Context, s *config.CompletedConfig, roo
  	}
  
  	versionedClient := rootClientBuilder.ClientOrDie("shared-informers")
@@ -138,7 +138,7 @@ index 822f334c94c..8f420a49779 100644
  
  	metadataClient := metadata.NewForConfigOrDie(rootClientBuilder.ConfigOrDie("metadata-informers"))
  	metadataInformers := metadatainformer.NewSharedInformerFactoryWithOptions(metadataClient, ResyncPeriod(s)(), metadatainformer.WithTransform(trim))
-@@ -640,6 +652,7 @@ func CreateControllerContext(ctx context.Context, s *config.CompletedConfig, roo
+@@ -643,6 +655,7 @@ func CreateControllerContext(ctx context.Context, s *config.CompletedConfig, roo
  	}, 30*time.Second, ctx.Done())
  
  	controllerContext := ControllerContext{
@@ -146,7 +146,7 @@ index 822f334c94c..8f420a49779 100644
  		ClientBuilder:                   clientBuilder,
  		InformerFactory:                 sharedInformers,
  		ObjectOrMetadataInformerFactory: informerfactory.NewInformerFactory(sharedInformers, metadataInformers),
-@@ -822,10 +835,10 @@ func startServiceAccountTokenController(ctx context.Context, controllerContext C
+@@ -825,10 +838,10 @@ func startServiceAccountTokenController(ctx context.Context, controllerContext C
  		controllerContext.InformerFactory.Core().V1().ServiceAccounts(),
  		controllerContext.InformerFactory.Core().V1().Secrets(),
  		rootClientBuilder.ClientOrDie("tokens-controller"),
@@ -160,10 +160,10 @@ index 822f334c94c..8f420a49779 100644
  	if err != nil {
  		return nil, true, fmt.Errorf("error creating Tokens controller: %v", err)
 diff --git a/cmd/kube-controller-manager/app/options/options.go b/cmd/kube-controller-manager/app/options/options.go
-index e21f9b4fdbf..c5cfe0f2501 100644
+index 176b2a14bc1..58e32fb0387 100644
 --- a/cmd/kube-controller-manager/app/options/options.go
 +++ b/cmd/kube-controller-manager/app/options/options.go
-@@ -112,6 +112,8 @@ type KubeControllerManagerOptions struct {
+@@ -113,6 +113,8 @@ type KubeControllerManagerOptions struct {
  
  	// Parsedflags holds the parsed CLI flags.
  	ParsedFlags *cliflag.NamedFlagSets
@@ -172,7 +172,7 @@ index e21f9b4fdbf..c5cfe0f2501 100644
  }
  
  // NewKubeControllerManagerOptions creates a new KubeControllerManagerOptions with a default config.
-@@ -307,6 +309,8 @@ func (s *KubeControllerManagerOptions) Flags(allControllers []string, disabledBy
+@@ -306,6 +308,8 @@ func (s *KubeControllerManagerOptions) Flags(allControllers []string, disabledBy
  	}
  
  	s.ComponentGlobalsRegistry.AddFlags(fss.FlagSet("generic"))
@@ -181,7 +181,7 @@ index e21f9b4fdbf..c5cfe0f2501 100644
  
  	return fss
  }
-@@ -414,6 +418,9 @@ func (s *KubeControllerManagerOptions) ApplyTo(c *kubecontrollerconfig.Config, a
+@@ -413,6 +417,9 @@ func (s *KubeControllerManagerOptions) ApplyTo(c *kubecontrollerconfig.Config, a
  			return err
  		}
  	}
@@ -717,7 +717,7 @@ index 00000000000..82f1bb9b3ff
 +	return nil
 +}
 diff --git a/pkg/controller/daemon/daemon_controller.go b/pkg/controller/daemon/daemon_controller.go
-index 4db3a5933d9..6aad2ace517 100644
+index 1a370a2050b..4965cb75c8a 100644
 --- a/pkg/controller/daemon/daemon_controller.go
 +++ b/pkg/controller/daemon/daemon_controller.go
 @@ -122,7 +122,13 @@ type DaemonSetsController struct {
@@ -747,7 +747,7 @@ index 4db3a5933d9..6aad2ace517 100644
  
  	for i := 0; i < workers; i++ {
  		go wait.UntilWithContext(ctx, dsc.runWorker, time.Second)
-@@ -810,7 +821,7 @@ func (dsc *DaemonSetsController) podsShouldBeOnNode(
+@@ -786,7 +797,7 @@ func (dsc *DaemonSetsController) podsShouldBeOnNode(
  	hash string,
  ) (nodesNeedingDaemonPods, podsToDelete []string) {
  
@@ -756,7 +756,7 @@ index 4db3a5933d9..6aad2ace517 100644
  	daemonPods, exists := nodeToDaemonPods[node.Name]
  
  	switch {
-@@ -1165,7 +1176,7 @@ func (dsc *DaemonSetsController) updateDaemonSetStatus(ctx context.Context, ds *
+@@ -1141,7 +1152,7 @@ func (dsc *DaemonSetsController) updateDaemonSetStatus(ctx context.Context, ds *
  	var desiredNumberScheduled, currentNumberScheduled, numberMisscheduled, numberReady, updatedNumberScheduled, numberAvailable int
  	now := dsc.failedPodsBackoff.Clock.Now()
  	for _, node := range nodeList {
@@ -765,7 +765,7 @@ index 4db3a5933d9..6aad2ace517 100644
  		scheduled := len(nodeToDaemonPods[node.Name]) > 0
  
  		if shouldRun {
-@@ -1460,7 +1471,7 @@ func (dsc *DaemonSetsController) syncNodeUpdate(ctx context.Context, nodeName st
+@@ -1436,7 +1447,7 @@ func (dsc *DaemonSetsController) syncNodeUpdate(ctx context.Context, nodeName st
  	}
  
  	for _, ds := range dsList {
@@ -1113,5 +1113,5 @@ index 6add594a817..c18e09f54ad 100644
  			continue
  		}
 -- 
-2.49.0
+2.51.0
 

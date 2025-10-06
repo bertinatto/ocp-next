@@ -1,6 +1,6 @@
-From 005e6bc2e9624eb4333c8011390b8f04b3ecfa86 Mon Sep 17 00:00:00 2001
-From: David Eads <deads@redhat.com>
-Date: Thu, 29 Oct 2020 13:55:56 +0100
+From a4439acbd2042b87f92492bf85ae58a34470376c Mon Sep 17 00:00:00 2001
+From: Jacob See <5027680+jacobsee@users.noreply.github.com>
+Date: Wed, 24 Sep 2025 16:03:39 -0700
 Subject: [PATCH] UPSTREAM: <carry>: openshift-kube-apiserver: add
  openshift-kube-apiserver code
 
@@ -245,6 +245,16 @@ UPSTREAM: <carry>: Update RouteExternalCertificate validation in Route ObjectVal
 UPSTREAM: <carry>: APIRequestCount Handler
 
 OpenShift-Rebase-Source: 4d74b7761bc
+
+UPSTREAM: <carry>: Remove ValidateHostExternalCertificate from route admission
+
+Signed-off-by: chiragkyal <ckyal@redhat.com>
+
+UPSTREAM: <carry>: admission: authentication: validate CEL expressions compilation
+
+Signed-off-by: Bryce Palmer <bpalmer@redhat.com>
+
+UPSTREAM: <carry>: Align to upstream diff library changes
 ---
  .../admissionenablement/admission.go          |   15 +
  .../admissionenablement/admission_config.go   |   51 +
@@ -295,8 +305,8 @@ OpenShift-Rebase-Source: 4d74b7761bc
  .../apiserver/validate_apiserver_test.go      |  286 ++++
  .../apiserver/validation_wrapper.go           |   72 +
  .../customresourcevalidation/attributes.go    |   59 +
- .../authentication/validate_authentication.go |  134 ++
- .../validate_authentication_test.go           |  179 +++
+ .../authentication/validate_authentication.go |  434 ++++++
+ .../validate_authentication_test.go           |  711 ++++++++++
  .../clusterresourcequota/validate_crq.go      |   84 ++
  .../validation/validation.go                  |   68 +
  .../validation/validation_test.go             |  173 +++
@@ -348,7 +358,7 @@ OpenShift-Rebase-Source: 4d74b7761bc
  .../route/validation_wrapper.go               |   92 ++
  .../scheduler/validate_scheduler.go           |  107 ++
  .../defaulting_scc.go                         |   93 ++
- .../defaulting_scc_test.go                    |  274 ++++
+ .../defaulting_scc_test.go                    |  273 ++++
  .../securitycontextconstraints/defaults.go    |  100 ++
  .../validate_scc.go                           |   80 ++
  .../validation/validation.go                  |  275 ++++
@@ -386,7 +396,7 @@ OpenShift-Rebase-Source: 4d74b7761bc
  .../apis/ingressadmission/v1/register.go      |   27 +
  .../apis/ingressadmission/v1/swagger_doc.go   |   15 +
  .../route/apis/ingressadmission/v1/types.go   |   22 +
- .../route/hostassignment/admission.go         |  167 +++
+ .../route/hostassignment/admission.go         |  162 +++
  .../admission/route/ingress_admission.go      |  162 +++
  .../admission/route/ingress_admission_test.go |  171 +++
  .../scheduler/apis/podnodeconstraints/doc.go  |    4 +
@@ -429,7 +439,7 @@ OpenShift-Rebase-Source: 4d74b7761bc
  .../patch_handlerchain.go                     |  103 ++
  .../openshiftkubeapiserver/sdn_readyz_wait.go |  146 ++
  .../openshiftkubeapiserver/wellknown_oauth.go |   57 +
- 183 files changed, 21379 insertions(+)
+ 183 files changed, 22205 insertions(+)
  create mode 100644 openshift-kube-apiserver/admission/admissionenablement/admission.go
  create mode 100644 openshift-kube-apiserver/admission/admissionenablement/admission_config.go
  create mode 100644 openshift-kube-apiserver/admission/admissionenablement/register.go
@@ -6651,28 +6661,57 @@ index 00000000000..0f1f379d576
 +}
 diff --git a/openshift-kube-apiserver/admission/customresourcevalidation/authentication/validate_authentication.go b/openshift-kube-apiserver/admission/customresourcevalidation/authentication/validate_authentication.go
 new file mode 100644
-index 00000000000..26506e47019
+index 00000000000..67781bcb4e4
 --- /dev/null
 +++ b/openshift-kube-apiserver/admission/customresourcevalidation/authentication/validate_authentication.go
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,434 @@
 +package authentication
 +
 +import (
++	"cmp"
 +	"context"
 +	"fmt"
 +	"io"
++	"math"
++	"slices"
++	"time"
 +
++	"golang.org/x/sync/singleflight"
 +	"k8s.io/apimachinery/pkg/api/validation"
 +	"k8s.io/apimachinery/pkg/runtime"
 +	"k8s.io/apimachinery/pkg/runtime/schema"
 +	"k8s.io/apimachinery/pkg/util/validation/field"
 +	"k8s.io/apiserver/pkg/admission"
++	"k8s.io/apiserver/pkg/cel/library"
++	"k8s.io/apiserver/pkg/warning"
++	"k8s.io/klog/v2"
++	"k8s.io/utils/lru"
++
++	"github.com/google/cel-go/checker"
 +
 +	configv1 "github.com/openshift/api/config/v1"
++	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
 +	crvalidation "k8s.io/kubernetes/openshift-kube-apiserver/admission/customresourcevalidation"
 +)
 +
 +const PluginName = "config.openshift.io/ValidateAuthentication"
++
++const (
++	wholeResourceExcessiveCostThreshold = 100000000
++	excessiveCompileDuration            = time.Second
++	costlyExpressionWarningCount        = 3
++
++	// This is the default KAS request header size limit in bytes.
++	// Because JWTs are only limited in size by the maximum request header size,
++	// we can use this fixed value to make pessimistic size estimates by assuming
++	// that the inputs were decoded from base64-encoded JSON.
++	//
++	// This isn't very precise, but can still be used to provide
++	// end-users a signal that they are potentially doing very expensive
++	// operations with CEL expressions whose cost is dependent
++	// on the size of the input.
++	fixedSize = 1 << 20
++)
 +
 +// Register registers a plugin
 +func Register(plugins *admission.Plugins) {
@@ -6682,7 +6721,9 @@ index 00000000000..26506e47019
 +				configv1.GroupVersion.WithResource("authentications").GroupResource(): true,
 +			},
 +			map[schema.GroupVersionKind]crvalidation.ObjectValidator{
-+				configv1.GroupVersion.WithKind("Authentication"): authenticationV1{},
++				configv1.GroupVersion.WithKind("Authentication"): authenticationV1{
++					cel: defaultCelStore(),
++				},
 +			})
 +	})
 +}
@@ -6703,21 +6744,66 @@ index 00000000000..26506e47019
 +	return obj, nil
 +}
 +
-+type authenticationV1 struct{}
++type celStore struct {
++	compilingGroup singleFlightDoer
++	compiledStore  compiledExpressionStore
++	compiler       authenticationcel.Compiler
++	sizeEstimator  checker.CostEstimator
++	timerFactory   timerFactory
++}
 +
-+func (authenticationV1) ValidateCreate(_ context.Context, uncastObj runtime.Object) field.ErrorList {
++func defaultCelStore() *celStore {
++	return &celStore{
++		compiledStore:  lru.New(100),
++		compilingGroup: new(singleflight.Group),
++		compiler:       authenticationcel.NewDefaultCompiler(),
++		sizeEstimator: &fixedSizeEstimator{
++			size: fixedSize,
++		},
++		timerFactory: &excessiveCompileTimerFactory{},
++	}
++}
++
++type singleFlightDoer interface {
++	Do(key string, fn func() (any, error)) (any, error, bool)
++}
++
++type compiledExpressionStore interface {
++	Add(key lru.Key, value interface{})
++	Get(key lru.Key) (value interface{}, ok bool)
++}
++
++type timerFactory interface {
++	Timer(time.Duration, func()) timer
++}
++
++type timer interface {
++	Stop() bool
++}
++
++type excessiveCompileTimerFactory struct{}
++
++func (ectf *excessiveCompileTimerFactory) Timer(duration time.Duration, do func()) timer {
++	return time.AfterFunc(duration, do)
++}
++
++type authenticationV1 struct {
++	cel *celStore
++}
++
++func (a authenticationV1) ValidateCreate(ctx context.Context, uncastObj runtime.Object) field.ErrorList {
 +	obj, errs := toAuthenticationV1(uncastObj)
 +	if len(errs) > 0 {
 +		return errs
 +	}
 +
 +	errs = append(errs, validation.ValidateObjectMeta(&obj.ObjectMeta, false, crvalidation.RequireNameCluster, field.NewPath("metadata"))...)
-+	errs = append(errs, validateAuthenticationSpecCreate(obj.Spec)...)
++	errs = append(errs, validateAuthenticationSpecCreate(ctx, obj.Spec, a.cel)...)
 +
 +	return errs
 +}
 +
-+func (authenticationV1) ValidateUpdate(_ context.Context, uncastObj runtime.Object, uncastOldObj runtime.Object) field.ErrorList {
++func (a authenticationV1) ValidateUpdate(ctx context.Context, uncastObj runtime.Object, uncastOldObj runtime.Object) field.ErrorList {
 +	obj, errs := toAuthenticationV1(uncastObj)
 +	if len(errs) > 0 {
 +		return errs
@@ -6728,7 +6814,7 @@ index 00000000000..26506e47019
 +	}
 +
 +	errs = append(errs, validation.ValidateObjectMetaUpdate(&obj.ObjectMeta, &oldObj.ObjectMeta, field.NewPath("metadata"))...)
-+	errs = append(errs, validateAuthenticationSpecUpdate(obj.Spec, oldObj.Spec)...)
++	errs = append(errs, validateAuthenticationSpecUpdate(ctx, obj.Spec, oldObj.Spec, a.cel)...)
 +
 +	return errs
 +}
@@ -6749,15 +6835,15 @@ index 00000000000..26506e47019
 +	return errs
 +}
 +
-+func validateAuthenticationSpecCreate(spec configv1.AuthenticationSpec) field.ErrorList {
-+	return validateAuthenticationSpec(spec)
++func validateAuthenticationSpecCreate(ctx context.Context, spec configv1.AuthenticationSpec, cel *celStore) field.ErrorList {
++	return validateAuthenticationSpec(ctx, spec, cel)
 +}
 +
-+func validateAuthenticationSpecUpdate(newspec, oldspec configv1.AuthenticationSpec) field.ErrorList {
-+	return validateAuthenticationSpec(newspec)
++func validateAuthenticationSpecUpdate(ctx context.Context, newspec, oldspec configv1.AuthenticationSpec, cel *celStore) field.ErrorList {
++	return validateAuthenticationSpec(ctx, newspec, cel)
 +}
 +
-+func validateAuthenticationSpec(spec configv1.AuthenticationSpec) field.ErrorList {
++func validateAuthenticationSpec(ctx context.Context, spec configv1.AuthenticationSpec, cel *celStore) field.ErrorList {
 +	errs := field.ErrorList{}
 +	specField := field.NewPath("spec")
 +
@@ -6778,10 +6864,22 @@ index 00000000000..26506e47019
 +				spec.WebhookTokenAuthenticator, fmt.Sprintf("this field cannot be set with the %q .spec.type", spec.Type),
 +			))
 +		}
-+
 +	}
 +
 +	errs = append(errs, crvalidation.ValidateConfigMapReference(specField.Child("oauthMetadata"), spec.OAuthMetadata, false)...)
++
++	// Perform External OIDC Provider related validations
++	// ----------------
++
++	// There is currently no guarantee that these fields are not set when the spec.Type is != OIDC.
++	// To ensure we are enforcing approriate admission validations at all times, just always iterate through the list
++	// of OIDC Providers and perform the validations.
++	// If/when the openshift/api admission validations are updated to enforce that this field is not configured
++	// when Type != OIDC, this loop should be a no-op due to an empty list.
++	for i, provider := range spec.OIDCProviders {
++		errs = append(errs, validateOIDCProvider(ctx, specField.Child("oidcProviders").Index(i), cel, provider)...)
++	}
++	// ----------------
 +
 +	return errs
 +}
@@ -6789,19 +6887,239 @@ index 00000000000..26506e47019
 +func validateAuthenticationStatus(status configv1.AuthenticationStatus) field.ErrorList {
 +	return crvalidation.ValidateConfigMapReference(field.NewPath("status", "integratedOAuthMetadata"), status.IntegratedOAuthMetadata, false)
 +}
++
++type costRecorder struct {
++	Recordings []costRecording
++}
++
++func (cr *costRecorder) AddRecording(field *field.Path, cost uint64) {
++	cr.Recordings = append(cr.Recordings, costRecording{
++		Field: field,
++		Cost:  cost,
++	})
++}
++
++type costRecording struct {
++	Field *field.Path
++	Cost  uint64
++}
++
++func validateOIDCProvider(ctx context.Context, path *field.Path, cel *celStore, provider configv1.OIDCProvider) field.ErrorList {
++	costRecorder := &costRecorder{}
++
++	errs := validateClaimMappings(ctx, path, cel, costRecorder, provider.ClaimMappings)
++
++	var totalCELExpressionCost uint64 = 0
++
++	for _, recording := range costRecorder.Recordings {
++		totalCELExpressionCost = addCost(totalCELExpressionCost, recording.Cost)
++	}
++
++	if totalCELExpressionCost > wholeResourceExcessiveCostThreshold {
++		costlyExpressions := getNMostCostlyExpressions(costlyExpressionWarningCount, costRecorder.Recordings...)
++		warn := fmt.Sprintf("runtime cost of all CEL expressions exceeds %d points. top %d most costly expressions: %v", wholeResourceExcessiveCostThreshold, len(costlyExpressions), costlyExpressions)
++		warning.AddWarning(ctx, "", warn)
++		klog.Warning(warn)
++	}
++
++	return errs
++}
++
++// addCost adds a cost value to a total value,
++// returning the resulting value.
++// addCost handles integer overflow errors
++// by just always returning the maximum uint64
++// value if an overflow would occur.
++func addCost(total, cost uint64) uint64 {
++	if total > math.MaxUint64-cost {
++		return math.MaxUint64
++	}
++
++	return total + cost
++}
++
++func getNMostCostlyExpressions(n int, records ...costRecording) []costRecording {
++	// sort in descending order of cost
++	slices.SortFunc(records, func(a, b costRecording) int {
++		return cmp.Compare(b.Cost, a.Cost)
++	})
++
++	// safely get the N most expensive cost records
++	if len(records) > n {
++		return records[:n]
++	}
++
++	return records
++}
++
++func validateClaimMappings(ctx context.Context, path *field.Path, cel *celStore, costRecorder *costRecorder, claimMappings configv1.TokenClaimMappings) field.ErrorList {
++	path = path.Child("claimMappings")
++
++	out := field.ErrorList{}
++
++	out = append(out, validateUIDClaimMapping(ctx, path, cel, costRecorder, claimMappings.UID)...)
++	out = append(out, validateExtraClaimMapping(ctx, path, cel, costRecorder, claimMappings.Extra...)...)
++
++	return out
++}
++
++func validateUIDClaimMapping(ctx context.Context, path *field.Path, cel *celStore, costRecorder *costRecorder, uid *configv1.TokenClaimOrExpressionMapping) field.ErrorList {
++	if uid == nil {
++		return nil
++	}
++
++	out := field.ErrorList{}
++
++	if uid.Expression != "" {
++		childPath := path.Child("uid", "expression")
++
++		out = append(out, validateCELExpression(ctx, cel, costRecorder, childPath, &authenticationcel.ClaimMappingExpression{
++			Expression: uid.Expression,
++		})...)
++	}
++
++	return out
++}
++
++func validateExtraClaimMapping(ctx context.Context, path *field.Path, cel *celStore, costRecorder *costRecorder, extras ...configv1.ExtraMapping) field.ErrorList {
++	out := field.ErrorList{}
++	for i, extra := range extras {
++		out = append(out, validateExtra(ctx, path.Child("extra").Index(i), cel, costRecorder, extra)...)
++	}
++
++	return out
++}
++
++func validateExtra(ctx context.Context, path *field.Path, cel *celStore, costRecorder *costRecorder, extra configv1.ExtraMapping) field.ErrorList {
++	childPath := path.Child("valueExpression")
++
++	return validateCELExpression(ctx, cel, costRecorder, childPath, &authenticationcel.ExtraMappingExpression{
++		Key:        extra.Key,
++		Expression: extra.ValueExpression,
++	})
++}
++
++type celCompileResult struct {
++	err  error
++	cost uint64
++}
++
++func validateCELExpression(ctx context.Context, cel *celStore, costRecorder *costRecorder, path *field.Path, accessor authenticationcel.ExpressionAccessor) field.ErrorList {
++	// if context has been canceled, don't try to compile any expressions
++	if err := ctx.Err(); err != nil {
++		return field.ErrorList{field.InternalError(path, err)}
++	}
++
++	result, err, _ := cel.compilingGroup.Do(accessor.GetExpression(), func() (interface{}, error) {
++		// if the expression is not currently being compiled, it might have already been compiled
++		if val, ok := cel.compiledStore.Get(accessor.GetExpression()); ok {
++			res, ok := val.(celCompileResult)
++			if !ok {
++				return nil, fmt.Errorf("expected return value from cache of compiled expressions to be of type celCompileResult but was %T", val)
++			}
++
++			return res, nil
++		}
++
++		// expression is not currently being compiled, and has not been compiled before (or has been long enough since it was last compiled that we dropped it).
++		// Let's compile it.
++
++		// Asynchronously handle excessive compilation time so we
++		// can still log a warning in the event the process has died
++		// before compilation of the expression has finished.
++		warningChan := make(chan string, 1)
++		timer := cel.timerFactory.Timer(excessiveCompileDuration, func() {
++			defer close(warningChan)
++			warn := fmt.Sprintf("cel expression %q took excessively long to compile (%s)", accessor.GetExpression(), excessiveCompileDuration)
++			klog.Warning(warn)
++			warningChan <- warn
++		})
++
++		compRes, compErr := cel.compiler.CompileClaimsExpression(accessor)
++
++		timer.Stop()
++
++		res := celCompileResult{
++			err: compErr,
++		}
++
++		if compRes.AST != nil && compErr == nil {
++			cost, err := checker.Cost(compRes.AST.NativeRep(), &library.CostEstimator{
++				SizeEstimator: cel.sizeEstimator,
++			})
++			// Because we are only warning on excessive cost, we shouldn't prevent the create/update of the resource if we can successfully
++			// compile the expression but are unable to estimate the cost. The Structured Authentication Configuration feature does not
++			// gate on cost of expressions, so we are doing a best-effort warning here.
++			// Instead, default to our best estimate of the worst case cost.
++			if err != nil {
++				klog.Errorf("unable to estimate cost for expression %q: %v. Defaulting cost to %d", accessor.GetExpression(), err, fixedSize)
++				cost = checker.CostEstimate{Max: fixedSize}
++			}
++
++			res.cost = cost.Max
++		}
++
++		// check if we received a warning related to excessive compile time. If not, continue
++		select {
++		case warn := <-warningChan:
++			warning.AddWarning(ctx, "", warn)
++		default:
++		}
++
++		cel.compiledStore.Add(accessor.GetExpression(), res)
++
++		return res, nil
++	})
++	if err != nil {
++		return field.ErrorList{field.InternalError(path, fmt.Errorf("running compilation of expression %q: %v", accessor.GetExpression(), err))}
++	}
++
++	compileRes, ok := result.(celCompileResult)
++	if !ok {
++		return field.ErrorList{field.InternalError(path, fmt.Errorf("expected result to be of type celCompileResult, but got %T", result))}
++	}
++
++	if compileRes.err != nil {
++		return field.ErrorList{field.Invalid(path, accessor.GetExpression(), compileRes.err.Error())}
++	}
++
++	costRecorder.AddRecording(path, compileRes.cost)
++
++	return nil
++}
++
++type fixedSizeEstimator struct {
++	size uint64
++}
++
++func (fcse *fixedSizeEstimator) EstimateSize(element checker.AstNode) *checker.SizeEstimate {
++	return &checker.SizeEstimate{Min: fcse.size, Max: fcse.size}
++}
++
++func (fcse *fixedSizeEstimator) EstimateCallCost(function, overloadID string, target *checker.AstNode, args []checker.AstNode) *checker.CallEstimate {
++	return nil
++}
 diff --git a/openshift-kube-apiserver/admission/customresourcevalidation/authentication/validate_authentication_test.go b/openshift-kube-apiserver/admission/customresourcevalidation/authentication/validate_authentication_test.go
 new file mode 100644
-index 00000000000..d93f3f67f6f
+index 00000000000..daf0642db55
 --- /dev/null
 +++ b/openshift-kube-apiserver/admission/customresourcevalidation/authentication/validate_authentication_test.go
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,711 @@
 +package authentication
 +
 +import (
++	"context"
++	"errors"
++	"strings"
 +	"testing"
++	"time"
 +
 +	configv1 "github.com/openshift/api/config/v1"
++	"golang.org/x/sync/singleflight"
 +	"k8s.io/apimachinery/pkg/util/validation/field"
++	authenticationcel "k8s.io/apiserver/pkg/authentication/cel"
++	"k8s.io/apiserver/pkg/warning"
++	"k8s.io/utils/lru"
 +)
 +
 +func TestFailValidateAuthenticationSpec(t *testing.T) {
@@ -6846,10 +7164,50 @@ index 00000000000..d93f3f67f6f
 +			errorType:  field.ErrorTypeInvalid,
 +			errorField: "spec.webhookTokenAuthenticator",
 +		},
++		"invalid UID CEL expression": {
++			spec: configv1.AuthenticationSpec{
++				Type: "OIDC",
++				OIDCProviders: []configv1.OIDCProvider{
++					{
++						ClaimMappings: configv1.TokenClaimMappings{
++							UID: &configv1.TokenClaimOrExpressionMapping{
++								Expression: "!@^#&(!^@(*#&(",
++							},
++						},
++					},
++				},
++			},
++			errorType:  field.ErrorTypeInvalid,
++			errorField: "spec.oidcProviders[0].claimMappings.uid.expression",
++		},
++		"invalid Extra CEL expression": {
++			spec: configv1.AuthenticationSpec{
++				Type: "OIDC",
++				OIDCProviders: []configv1.OIDCProvider{
++					{
++						ClaimMappings: configv1.TokenClaimMappings{
++							Extra: []configv1.ExtraMapping{
++								{
++									Key:             "foo/bar",
++									ValueExpression: "!@*(&#^(!@*)&^&",
++								},
++							},
++						},
++					},
++				},
++			},
++			errorType:  field.ErrorTypeInvalid,
++			errorField: "spec.oidcProviders[0].claimMappings.extra[0].valueExpression",
++		},
 +	}
 +
 +	for tcName, tc := range errorCases {
-+		errs := validateAuthenticationSpec(tc.spec)
++		errs := validateAuthenticationSpec(context.TODO(), tc.spec, &celStore{
++			compiler:       authenticationcel.NewDefaultCompiler(),
++			compilingGroup: new(singleflight.Group),
++			compiledStore:  lru.New(100),
++			timerFactory:   &excessiveCompileTimerFactory{},
++		})
 +		if (len(errs) > 0) != (len(tc.errorType) != 0) {
 +			t.Errorf("'%s': expected failure: %t, got: %t", tcName, len(tc.errorType) != 0, len(errs) > 0)
 +		}
@@ -6906,10 +7264,42 @@ index 00000000000..d93f3f67f6f
 +				{KubeConfig: configv1.SecretNameReference{Name: "thisisawebhook33"}},
 +			},
 +		},
++		"valid uid CEL expression": {
++			Type: "OIDC",
++			OIDCProviders: []configv1.OIDCProvider{
++				{
++					ClaimMappings: configv1.TokenClaimMappings{
++						UID: &configv1.TokenClaimOrExpressionMapping{
++							Expression: "claims.uid",
++						},
++					},
++				},
++			},
++		},
++		"valid Extra CEL expression": {
++			Type: "OIDC",
++			OIDCProviders: []configv1.OIDCProvider{
++				{
++					ClaimMappings: configv1.TokenClaimMappings{
++						Extra: []configv1.ExtraMapping{
++							{
++								Key:             "foo/bar",
++								ValueExpression: "claims.roles",
++							},
++						},
++					},
++				},
++			},
++		},
 +	}
 +
 +	for tcName, s := range successCases {
-+		errs := validateAuthenticationSpec(s)
++		errs := validateAuthenticationSpec(context.TODO(), s, &celStore{
++			compiler:       authenticationcel.NewDefaultCompiler(),
++			compilingGroup: new(singleflight.Group),
++			compiledStore:  lru.New(100),
++			timerFactory:   &excessiveCompileTimerFactory{},
++		})
 +		if len(errs) != 0 {
 +			t.Errorf("'%s': expected success, but failed: %v", tcName, errs.ToAggregate().Error())
 +		}
@@ -6972,7 +7362,459 @@ index 00000000000..d93f3f67f6f
 +			t.Errorf("'%s': expected success, but failed: %v", tcName, errs.ToAggregate().Error())
 +		}
 +	}
++}
 +
++func TestValidateCELExpression(t *testing.T) {
++	type testcase struct {
++		name       string
++		cel        func() *celStore
++		ctx        func() context.Context
++		shouldErr  bool
++		shouldWarn bool
++	}
++
++	expression := &authenticationcel.ClaimMappingExpression{
++		Expression: `["foo", "bar"].exists(x, x == "foo")`,
++	}
++
++	testcases := []testcase{
++		{
++			name: "does not return a warning when excessive compilation timer is not triggered",
++			cel: func() *celStore {
++				return &celStore{
++					compiler: &mockCompiler{
++						err: nil,
++					},
++					compilingGroup: new(singleflight.Group),
++					compiledStore:  lru.New(1),
++					timerFactory: &mockTimerFactory{
++						trigger: false,
++					},
++				}
++			},
++			ctx: func() context.Context { return context.TODO() },
++		},
++		{
++			name: "returns a warning when excessive compilation timer is triggered",
++			cel: func() *celStore {
++				return &celStore{
++					compiler: &mockCompiler{
++						err: nil,
++					},
++					compilingGroup: new(singleflight.Group),
++					compiledStore:  lru.New(1),
++					timerFactory: &mockTimerFactory{
++						trigger: true,
++					},
++				}
++			},
++			ctx:        func() context.Context { return context.TODO() },
++			shouldWarn: true,
++		},
++		{
++			name: "still returns error if excessive compilation timer is triggered and errors out",
++			cel: func() *celStore {
++				return &celStore{
++					compiler: &mockCompiler{
++						err: errors.New("boom"),
++					},
++					compilingGroup: new(singleflight.Group),
++					compiledStore:  lru.New(1),
++					timerFactory: &mockTimerFactory{
++						trigger: true,
++					},
++				}
++			},
++			ctx:        func() context.Context { return context.TODO() },
++			shouldWarn: true,
++			shouldErr:  true,
++		},
++		{
++			name: "returns an error if the context has been canceled",
++			cel: func() *celStore {
++				return &celStore{
++					compiler: &mockCompiler{
++						err: nil,
++					},
++					compilingGroup: new(singleflight.Group),
++					compiledStore:  lru.New(1),
++					timerFactory: &mockTimerFactory{
++						trigger: false,
++					},
++				}
++			},
++			ctx: func() context.Context {
++				ctx, cancel := context.WithCancel(context.TODO())
++				cancel()
++				return ctx
++			},
++			shouldErr: true,
++		},
++		{
++			name: "returns already compiled expression results if the expression has been compiled before",
++			cel: func() *celStore {
++				compiledLRU := lru.New(1)
++				res := celCompileResult{
++					err: errors.New("boom"),
++				}
++				compiledLRU.Add(expression.Expression, res)
++
++				return &celStore{
++					compiler:       nil, // should never end up calling this
++					compilingGroup: new(singleflight.Group),
++					compiledStore:  compiledLRU,
++					timerFactory: &mockTimerFactory{
++						trigger: false,
++					},
++				}
++			},
++			ctx:        func() context.Context { return context.TODO() },
++			shouldErr:  true,
++			shouldWarn: false,
++		},
++	}
++
++	for _, tc := range testcases {
++		t.Run(tc.name, func(t *testing.T) {
++			warningRecorder := &mockWarningRecorder{}
++			ctx := warning.WithWarningRecorder(tc.ctx(), warningRecorder)
++			err := validateCELExpression(ctx, tc.cel(), &costRecorder{}, field.NewPath("^"), expression)
++			if tc.shouldErr != (err != nil) {
++				t.Fatalf("error expectation does not match actual. expected? %v . received: %v", tc.shouldErr, err)
++			}
++
++			if tc.shouldWarn != (len(warningRecorder.warnings) > 0) {
++				t.Fatalf("warning expectation does not match actual. expected? %v . received: %v", tc.shouldWarn, warningRecorder.warnings)
++			}
++		})
++	}
++}
++
++type mockCompiler struct {
++	receiver    chan error
++	err         error
++	useDelegate bool
++	delegate    authenticationcel.Compiler
++	called      int
++}
++
++func (mc *mockCompiler) CompileClaimsExpression(expressionAccessor authenticationcel.ExpressionAccessor) (authenticationcel.CompilationResult, error) {
++	mc.called += 1
++	if mc.receiver != nil {
++		err := <-mc.receiver
++		return authenticationcel.CompilationResult{}, err
++	}
++	return authenticationcel.CompilationResult{}, mc.err
++}
++
++func (mc *mockCompiler) CompileUserExpression(expressionAccessor authenticationcel.ExpressionAccessor) (authenticationcel.CompilationResult, error) {
++	mc.called += 1
++	if mc.receiver != nil {
++		err := <-mc.receiver
++		return authenticationcel.CompilationResult{}, err
++	}
++	return authenticationcel.CompilationResult{}, mc.err
++}
++
++type mockTimerFactory struct {
++	trigger bool
++}
++
++func (mct *mockTimerFactory) Timer(_ time.Duration, do func()) timer {
++	if mct.trigger {
++		do()
++		return &mockTimer{done: true}
++	}
++
++	return &mockTimer{done: false}
++}
++
++type mockTimer struct {
++	done bool
++}
++
++func (mt *mockTimer) Stop() bool {
++	return mt.done
++}
++
++type mockCompiledExpressionStore struct {
++	adds     int
++	gets     int
++	delegate *lru.Cache
++}
++
++func (mces *mockCompiledExpressionStore) Add(key lru.Key, value interface{}) {
++	mces.adds += 1
++
++	if mces.delegate != nil {
++		mces.delegate.Add(key, value)
++	}
++}
++
++func (mces *mockCompiledExpressionStore) Get(key lru.Key) (interface{}, bool) {
++	mces.gets += 1
++
++	if mces.delegate != nil {
++		return mces.delegate.Get(key)
++	}
++
++	return nil, false
++}
++
++// signallingSingleFlightGroup is an implementation
++// of the singleFlightDoer interface that is used to
++// exercise the behavior of a singleflight.Group deduplicating
++// work when multiple goroutines attempt to compile the same
++// CEL expression
++type signallingSingleFlightGroup struct {
++	singleflight.Group
++
++	// ready is a channel in which the signallingSingleFlightGroup
++	// can send a signal that it has started work for a key-func pair
++	ready chan struct{}
++}
++
++func (ssfg *signallingSingleFlightGroup) Do(key string, fn func() (any, error)) (any, error, bool) {
++	c := ssfg.DoChan(key, fn)
++	ssfg.ready <- struct{}{}
++	res := <-c
++	return res.Val, res.Err, res.Shared
++}
++
++// TestValidateCELExpressionDeduplicatesWork ensures
++// that we only do work to compile a CEL expression across
++// goroutines once.
++// We do this by:
++// 1. Mocking the compiler such that it blocks
++// until it receives a signal on a channel.
++// 2. Mocking the singleFlightDoer with a singleFlightDoer that sends
++// a signal on a channel when work has been started on the singleflight.Group
++// 3. Spinning N goroutines to compile the same expression, where N is an arbitary number of duplicates
++// 4. Waiting until we have received a signal from each spun goroutine that it has started compilation
++// of the CEL expression
++// 5. Sending an error on the channel the mock compiler is blocking on
++//
++// This ensures that all spun goroutines are actively "compiling" the CEL
++// expression before we tell the compiler to complete compilation. This means
++// the first goroutine to actually call the compiler.CompileClaimsExpression method
++// will hog the singleflight.Group and the rest of the goroutines will wait for
++// it's results.
++func TestValidateCELExpressionDeduplicatesWork(t *testing.T) {
++	// [1] Mock the compiler and have it block until
++	// we send an error on a channel
++	receiver := make(chan error)
++	mCompiler := &mockCompiler{
++		receiver: receiver,
++	}
++
++	mCompiledExpressionStore := &mockCompiledExpressionStore{
++		delegate: lru.New(1),
++	}
++
++	// [2] Mock the singleFlightDoer and send a signal on
++	// a channel when work has been started on the singleflight.Group
++	ready := make(chan struct{})
++	ssfg := &signallingSingleFlightGroup{
++		ready: ready,
++	}
++
++	cel := &celStore{
++		compiler:       mCompiler,
++		compilingGroup: ssfg,
++		compiledStore:  mCompiledExpressionStore,
++		timerFactory: &mockTimerFactory{
++			trigger: false,
++		},
++	}
++
++	expression := &authenticationcel.ClaimMappingExpression{
++		Expression: `["foo", "bar"].exists(x, x == "foo")`,
++	}
++
++	results := make(chan field.ErrorList)
++	fieldPath := field.NewPath("^")
++
++	// [3] Spin N goroutines to compile the same expression
++	duplicates := 2
++	for range duplicates {
++		go func() {
++			results <- validateCELExpression(context.TODO(), cel, &costRecorder{}, fieldPath, expression)
++		}()
++	}
++
++	// [4] Wait for N goroutines to be reported as having
++	// started work via the singleflight.Group
++	for range duplicates {
++		<-ready
++	}
++
++	// [5] Send an error on the channel the mock compiler is blocking on
++	expectedErr := errors.New("boom")
++	receiver <- expectedErr
++
++	expectedFieldError := field.ErrorList{field.Invalid(fieldPath, expression.Expression, expectedErr.Error())}
++
++	// singleflight.Group will return the results of the first call to all
++	// goroutines waiting for the work to be finished.
++	// Check to ensure all goroutines reported the same results.
++	for range duplicates {
++		result := <-results
++		if result.ToAggregate().Error() != expectedFieldError.ToAggregate().Error() {
++			t.Fatalf("expected all results to have error %v but got a result with a different error of %v", expectedFieldError.ToAggregate(), result.ToAggregate())
++		}
++	}
++
++	// The mock compiler should have only been called a single time because only the
++	// first call to the singleflight.Group for the CEL expression should
++	// have resulted in an actual call to the compiler.
++	if mCompiler.called == 0 {
++		t.Fatal("expected compiler to be called, but it was not")
++	}
++
++	if mCompiler.called > 1 {
++		t.Fatalf("expected compiler to be called once, but it was called %d times", mCompiler.called)
++	}
++
++	// The mock cache should have only been called a single time because only the
++	// first call to the singleflight.Group for the CEL expression should
++	// have resulted in an actual check to see if the expression has previously been compiled.
++	if mCompiledExpressionStore.gets == 0 {
++		t.Fatal("expected cache to have been hit one time, but was never hit")
++	}
++
++	if mCompiledExpressionStore.gets > 1 {
++		t.Fatalf("expected cache to have been hit one time, but was hit %d times", mCompiledExpressionStore.gets)
++	}
++}
++
++func TestValidAuthenticationSpecWithExcessivelyLongCELExpressionCompileTime(t *testing.T) {
++	authn := configv1.AuthenticationSpec{
++		Type: "OIDC",
++		OIDCProviders: []configv1.OIDCProvider{
++			{
++				ClaimMappings: configv1.TokenClaimMappings{
++					UID: &configv1.TokenClaimOrExpressionMapping{
++						Expression: "claims.foo",
++					},
++				},
++			},
++		},
++	}
++
++	warningRecorder := &mockWarningRecorder{}
++	ctx := warning.WithWarningRecorder(context.TODO(), warningRecorder)
++
++	errs := validateAuthenticationSpec(ctx, authn, &celStore{
++		compiler:       &mockCompiler{},
++		compilingGroup: new(singleflight.Group),
++		compiledStore:  lru.New(1),
++		timerFactory: &mockTimerFactory{
++			trigger: true,
++		},
++	})
++
++	if len(errs) > 0 {
++		t.Fatalf("should not have received any errors, but got: %v", errs.ToAggregate())
++	}
++
++	if len(warningRecorder.warnings) != 1 {
++		t.Fatalf("expected to receive one warning about excessively long cel compilation time, got: %v", warningRecorder.warnings)
++	}
++
++	if !strings.Contains(warningRecorder.warnings[0], "took excessively long to compile") {
++		t.Fatalf("expected warning to mention excessively long compile time but instead got: %s", warningRecorder.warnings[0])
++	}
++}
++
++func TestValidAuthenticationSpecWithExcessiveCELExpressionRuntimeCost(t *testing.T) {
++	authn := configv1.AuthenticationSpec{
++		Type: "OIDC",
++		OIDCProviders: []configv1.OIDCProvider{
++			{
++				ClaimMappings: configv1.TokenClaimMappings{
++					UID: &configv1.TokenClaimOrExpressionMapping{
++						Expression: "claims.map(x, x+x)",
++					},
++				},
++			},
++		},
++	}
++
++	warningRecorder := &mockWarningRecorder{}
++	ctx := warning.WithWarningRecorder(context.TODO(), warningRecorder)
++
++	errs := validateAuthenticationSpec(ctx, authn, &celStore{
++		compiler:       authenticationcel.NewDefaultCompiler(),
++		compilingGroup: new(singleflight.Group),
++		compiledStore:  lru.New(1),
++		timerFactory:   &excessiveCompileTimerFactory{},
++		sizeEstimator: &fixedSizeEstimator{
++			size: 100000, // enough to blow the whole resource cost warning threshold
++		},
++	})
++
++	if len(errs) > 0 {
++		t.Fatalf("should not have received any errors, but got: %v", errs.ToAggregate())
++	}
++
++	if len(warningRecorder.warnings) != 1 {
++		t.Fatalf("expected to receive one warning about excessive runtime cost, got: %v", warningRecorder.warnings)
++	}
++
++	if !strings.Contains(warningRecorder.warnings[0], "runtime cost of all CEL expressions exceeds") {
++		t.Fatalf("expected warning to mention excessive runtime cost but instead got: %s", warningRecorder.warnings[0])
++	}
++}
++
++func TestValidAuthenticationSpecNoExcessiveCELExpressionRuntimeCostWithSimpleExpressions(t *testing.T) {
++	authn := configv1.AuthenticationSpec{
++		Type: "OIDC",
++		OIDCProviders: []configv1.OIDCProvider{
++			{
++				ClaimMappings: configv1.TokenClaimMappings{
++					UID: &configv1.TokenClaimOrExpressionMapping{
++						Expression: "claims.sub",
++					},
++					Extra: []configv1.ExtraMapping{
++						{
++							Key:             "test.io/role",
++							ValueExpression: "claims.role",
++						},
++						{
++							Key:             "test.io/country",
++							ValueExpression: "claims.country",
++						},
++						// A bit more complex expression
++						{
++							Key:             "test.io/org",
++							ValueExpression: "claims.email.endsWith('@test.io') ? 'testOrg' : 'acquiredOrg'",
++						},
++					},
++				},
++			},
++		},
++	}
++
++	warningRecorder := &mockWarningRecorder{}
++	ctx := warning.WithWarningRecorder(context.TODO(), warningRecorder)
++
++	errs := validateAuthenticationSpec(ctx, authn, defaultCelStore())
++
++	if len(errs) > 0 {
++		t.Fatalf("should not have received any errors, but got: %v", errs.ToAggregate())
++	}
++
++	if len(warningRecorder.warnings) > 0 {
++		t.Fatalf("should not have received any warnings, but got: %v", warningRecorder.warnings)
++	}
++}
++
++type mockWarningRecorder struct {
++	warnings []string
++}
++
++func (mwr *mockWarningRecorder) AddWarning(agent, text string) {
++	mwr.warnings = append(mwr.warnings, text)
 +}
 diff --git a/openshift-kube-apiserver/admission/customresourcevalidation/clusterresourcequota/validate_crq.go b/openshift-kube-apiserver/admission/customresourcevalidation/clusterresourcequota/validate_crq.go
 new file mode 100644
@@ -13372,10 +14214,10 @@ index 00000000000..1a7193eff7c
 +}
 diff --git a/openshift-kube-apiserver/admission/customresourcevalidation/securitycontextconstraints/defaulting_scc_test.go b/openshift-kube-apiserver/admission/customresourcevalidation/securitycontextconstraints/defaulting_scc_test.go
 new file mode 100644
-index 00000000000..16c6d56af2e
+index 00000000000..90c0f0de3b0
 --- /dev/null
 +++ b/openshift-kube-apiserver/admission/customresourcevalidation/securitycontextconstraints/defaulting_scc_test.go
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,273 @@
 +package securitycontextconstraints
 +
 +import (
@@ -13454,8 +14296,7 @@ index 00000000000..16c6d56af2e
 +		"annotations": {
 +			"kubernetes.io/description": "node-exporter scc is used for the Prometheus node exporter"
 +		},
-+		"name": "node-exporter",
-+		"creationTimestamp":null
++		"name": "node-exporter"
 +	},
 +	"priority": null,
 +	"readOnlyRootFilesystem": false,
@@ -13480,7 +14321,7 @@ index 00000000000..16c6d56af2e
 +	}
 +
 +	if !reflect.DeepEqual(expectedUnstructured.Object, inputUnstructured.Object) {
-+		t.Fatal(diff.ObjectDiff(expectedUnstructured.Object, inputUnstructured.Object))
++		t.Fatal(diff.Diff(expectedUnstructured.Object, inputUnstructured.Object))
 +	}
 +}
 +
@@ -16211,7 +17052,7 @@ index 00000000000..bc135639866
 +}
 diff --git a/openshift-kube-apiserver/admission/route/apis/ingressadmission/v1/defaults_test.go b/openshift-kube-apiserver/admission/route/apis/ingressadmission/v1/defaults_test.go
 new file mode 100644
-index 00000000000..e105c48094a
+index 00000000000..95b94affa00
 --- /dev/null
 +++ b/openshift-kube-apiserver/admission/route/apis/ingressadmission/v1/defaults_test.go
 @@ -0,0 +1,59 @@
@@ -16270,7 +17111,7 @@ index 00000000000..e105c48094a
 +			t.FailNow()
 +		}
 +		if !reflect.DeepEqual(got, expected) {
-+			t.Errorf("got different than expected:\nA:\t%#v\nB:\t%#v\n\nDiff:\n%s\n\n%s", got, expected, diff.ObjectDiff(expected, got), diff.ObjectGoPrintSideBySide(expected, got))
++			t.Errorf("got different than expected:\nA:\t%#v\nB:\t%#v\n\nDiff:\n%s\n\n%s", got, expected, diff.Diff(expected, got), diff.ObjectGoPrintSideBySide(expected, got))
 +		}
 +	}
 +}
@@ -16369,10 +17210,10 @@ index 00000000000..a770d0539f4
 +}
 diff --git a/openshift-kube-apiserver/admission/route/hostassignment/admission.go b/openshift-kube-apiserver/admission/route/hostassignment/admission.go
 new file mode 100644
-index 00000000000..f454bd22d56
+index 00000000000..19327fca63e
 --- /dev/null
 +++ b/openshift-kube-apiserver/admission/route/hostassignment/admission.go
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,162 @@
 +package hostassignment
 +
 +import (
@@ -16507,11 +17348,6 @@ index 00000000000..f454bd22d56
 +			return errors.NewInvalid(attributes.GetKind().GroupKind(), attributes.GetName(), errs)
 +		}
 +		old, _, errs := toRoute(attributes.GetOldObject())
-+		if len(errs) > 0 {
-+			return errors.NewInvalid(attributes.GetKind().GroupKind(), attributes.GetName(), errs)
-+		}
-+
-+		errs = hostassignment.ValidateHostExternalCertificate(ctx, r, old, a.sarClient, a.validationOpts)
 +		if len(errs) > 0 {
 +			return errors.NewInvalid(attributes.GetKind().GroupKind(), attributes.GetName(), errs)
 +		}
@@ -16986,7 +17822,7 @@ index 00000000000..54d718cfc91
 +}
 diff --git a/openshift-kube-apiserver/admission/scheduler/apis/podnodeconstraints/v1/defaults_test.go b/openshift-kube-apiserver/admission/scheduler/apis/podnodeconstraints/v1/defaults_test.go
 new file mode 100644
-index 00000000000..513084ad951
+index 00000000000..916242a398d
 --- /dev/null
 +++ b/openshift-kube-apiserver/admission/scheduler/apis/podnodeconstraints/v1/defaults_test.go
 @@ -0,0 +1,59 @@
@@ -17045,7 +17881,7 @@ index 00000000000..513084ad951
 +			t.FailNow()
 +		}
 +		if !reflect.DeepEqual(got, expected) {
-+			t.Errorf("got different than expected:\nA:\t%#v\nB:\t%#v\n\nDiff:\n%s\n\n%s", got, expected, diff.ObjectDiff(expected, got), diff.ObjectGoPrintSideBySide(expected, got))
++			t.Errorf("got different than expected:\nA:\t%#v\nB:\t%#v\n\nDiff:\n%s\n\n%s", got, expected, diff.Diff(expected, got), diff.ObjectGoPrintSideBySide(expected, got))
 +		}
 +	}
 +}
@@ -19988,7 +20824,7 @@ index 00000000000..ad2f82b7374
 +}
 diff --git a/openshift-kube-apiserver/filters/apirequestcount/apiaccess_count_controller_test.go b/openshift-kube-apiserver/filters/apirequestcount/apiaccess_count_controller_test.go
 new file mode 100644
-index 00000000000..19631c17524
+index 00000000000..7bd4b2fc4ba
 --- /dev/null
 +++ b/openshift-kube-apiserver/filters/apirequestcount/apiaccess_count_controller_test.go
 @@ -0,0 +1,1242 @@
@@ -21229,7 +22065,7 @@ index 00000000000..19631c17524
 +		t.Run(tt.name, func(t *testing.T) {
 +			removePersistedRequestCounts(tt.args.nodeName, tt.args.currentHour, tt.args.persistedStatus, tt.args.localResourceCount)
 +			if !tt.expected.Equals(tt.args.localResourceCount) {
-+				t.Error(diff.StringDiff(tt.expected.String(), tt.args.localResourceCount.String()))
++				t.Error(diff.Diff(tt.expected.String(), tt.args.localResourceCount.String()))
 +			}
 +		})
 +	}
@@ -21760,7 +22596,7 @@ index 00000000000..3f1d88b33a0
 +}
 diff --git a/openshift-kube-apiserver/filters/apirequestcount/request_counts_test.go b/openshift-kube-apiserver/filters/apirequestcount/request_counts_test.go
 new file mode 100644
-index 00000000000..dc389d8c27c
+index 00000000000..cd62fd8b106
 --- /dev/null
 +++ b/openshift-kube-apiserver/filters/apirequestcount/request_counts_test.go
 @@ -0,0 +1,294 @@
@@ -21852,7 +22688,7 @@ index 00000000000..dc389d8c27c
 +	}
 +
 +	if !actual.Equals(expected) {
-+		t.Error(diff.StringDiff(expected.String(), actual.String()))
++		t.Error(diff.Diff(expected.String(), actual.String()))
 +	}
 +}
 +
@@ -22049,7 +22885,7 @@ index 00000000000..dc389d8c27c
 +			tc.existing.Add(tc.additional)
 +
 +			if !tc.existing.Equals(tc.expected) {
-+				t.Error(diff.StringDiff(tc.expected.String(), tc.existing.String()))
++				t.Error(diff.Diff(tc.expected.String(), tc.existing.String()))
 +			}
 +		})
 +	}
@@ -23092,5 +23928,5 @@ index 00000000000..8b34da7aa32
 +	return data, nil
 +}
 -- 
-2.49.0
+2.51.0
 

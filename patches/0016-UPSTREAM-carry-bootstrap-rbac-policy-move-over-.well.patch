@@ -1,0 +1,127 @@
+From ac922a85031f76b536e3e3b589ff307ea41ab4ff Mon Sep 17 00:00:00 2001
+From: Jacob See <5027680+jacobsee@users.noreply.github.com>
+Date: Wed, 24 Sep 2025 16:07:19 -0700
+Subject: [PATCH] UPSTREAM: <carry>: bootstrap-rbac-policy: move over
+ .well-known rules
+
+OpenShift-Rebase-Source: 439ec416eb4
+
+UPSTREAM: <carry>: Update test fixtures
+---
+ .../authorizer/rbac/bootstrappolicy/policy.go | 10 ++++++++++
+ .../testdata/cluster-role-bindings.yaml       | 19 +++++++++++++++++++
+ .../testdata/cluster-roles-featuregates.yaml  | 14 ++++++++++++++
+ .../testdata/cluster-roles.yaml               | 14 ++++++++++++++
+ 4 files changed, 57 insertions(+)
+
+diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go
+index 33686191ec2..e9c4bfbae58 100644
+--- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go
++++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go
+@@ -340,6 +340,15 @@ func clusterRoles() []rbacv1.ClusterRole {
+ 	}
+ 
+ 	roles = append(roles, []rbacv1.ClusterRole{
++		{
++			// a role which provides unauthenticated access.
++			ObjectMeta: metav1.ObjectMeta{Name: "system:openshift:public-info-viewer"},
++			Rules: []rbacv1.PolicyRule{
++				rbacv1helpers.NewRule("get").URLs(
++					"/.well-known", "/.well-known/*",
++				).RuleOrDie(),
++			},
++		},
+ 		{
+ 			// a role which provides minimal resource access to allow a "normal" user to learn information about themselves
+ 			ObjectMeta: metav1.ObjectMeta{Name: "system:basic-user"},
+@@ -675,6 +684,7 @@ func clusterRoleBindings() []rbacv1.ClusterRoleBinding {
+ 		rbacv1helpers.NewClusterBinding("system:discovery").Groups(user.AllAuthenticated).BindingOrDie(),
+ 		rbacv1helpers.NewClusterBinding("system:basic-user").Groups(user.AllAuthenticated).BindingOrDie(),
+ 		rbacv1helpers.NewClusterBinding("system:public-info-viewer").Groups(user.AllAuthenticated, user.AllUnauthenticated).BindingOrDie(),
++		rbacv1helpers.NewClusterBinding("system:openshift:public-info-viewer").Groups(user.AllAuthenticated, user.AllUnauthenticated).BindingOrDie(),
+ 		rbacv1helpers.NewClusterBinding("system:node-proxier").Users(user.KubeProxy).BindingOrDie(),
+ 		rbacv1helpers.NewClusterBinding("system:kube-controller-manager").Users(user.KubeControllerManager).BindingOrDie(),
+ 		rbacv1helpers.NewClusterBinding("system:kube-dns").SAs("kube-system", "kube-dns").BindingOrDie(),
+diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-role-bindings.yaml b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-role-bindings.yaml
+index 7ca6edad56b..afd62480238 100644
+--- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-role-bindings.yaml
++++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-role-bindings.yaml
+@@ -140,6 +140,25 @@ items:
+   - apiGroup: rbac.authorization.k8s.io
+     kind: User
+     name: system:kube-proxy
++- apiVersion: rbac.authorization.k8s.io/v1
++  kind: ClusterRoleBinding
++  metadata:
++    annotations:
++      rbac.authorization.kubernetes.io/autoupdate: "true"
++    labels:
++      kubernetes.io/bootstrapping: rbac-defaults
++    name: system:openshift:public-info-viewer
++  roleRef:
++    apiGroup: rbac.authorization.k8s.io
++    kind: ClusterRole
++    name: system:openshift:public-info-viewer
++  subjects:
++  - apiGroup: rbac.authorization.k8s.io
++    kind: Group
++    name: system:authenticated
++  - apiGroup: rbac.authorization.k8s.io
++    kind: Group
++    name: system:unauthenticated
+ - apiVersion: rbac.authorization.k8s.io/v1
+   kind: ClusterRoleBinding
+   metadata:
+diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles-featuregates.yaml b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles-featuregates.yaml
+index 5770acd6f23..50f4b787851 100644
+--- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles-featuregates.yaml
++++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles-featuregates.yaml
+@@ -1339,6 +1339,20 @@ items:
+     verbs:
+     - list
+     - watch
++- apiVersion: rbac.authorization.k8s.io/v1
++  kind: ClusterRole
++  metadata:
++    annotations:
++      rbac.authorization.kubernetes.io/autoupdate: "true"
++    labels:
++      kubernetes.io/bootstrapping: rbac-defaults
++    name: system:openshift:public-info-viewer
++  rules:
++  - nonResourceURLs:
++    - /.well-known
++    - /.well-known/*
++    verbs:
++    - get
+ - apiVersion: rbac.authorization.k8s.io/v1
+   kind: ClusterRole
+   metadata:
+diff --git a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles.yaml b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles.yaml
+index cd59a0d6447..5e09b45b75c 100644
+--- a/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles.yaml
++++ b/plugin/pkg/auth/authorizer/rbac/bootstrappolicy/testdata/cluster-roles.yaml
+@@ -1282,6 +1282,20 @@ items:
+     verbs:
+     - list
+     - watch
++- apiVersion: rbac.authorization.k8s.io/v1
++  kind: ClusterRole
++  metadata:
++    annotations:
++      rbac.authorization.kubernetes.io/autoupdate: "true"
++    labels:
++      kubernetes.io/bootstrapping: rbac-defaults
++    name: system:openshift:public-info-viewer
++  rules:
++  - nonResourceURLs:
++    - /.well-known
++    - /.well-known/*
++    verbs:
++    - get
+ - apiVersion: rbac.authorization.k8s.io/v1
+   kind: ClusterRole
+   metadata:
+-- 
+2.51.0
+

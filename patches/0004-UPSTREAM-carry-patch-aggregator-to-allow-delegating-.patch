@@ -1,4 +1,4 @@
-From d51e193c5a920de6c0e09fea8e58b5f26008f524 Mon Sep 17 00:00:00 2001
+From 93f605c68ee1f56a3fb3a1787e15c93d71e3cfde Mon Sep 17 00:00:00 2001
 From: Michal Fojtik <mfojtik@redhat.com>
 Date: Thu, 29 Oct 2020 13:55:55 +0100
 Subject: [PATCH] UPSTREAM: <carry>: patch aggregator to allow delegating
@@ -43,7 +43,7 @@ index 578a196aa37..8cd7a7c8bb7 100644
  	crds, err := c.crdLister.List(labels.Everything())
  	if err != nil {
 diff --git a/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go b/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go
-index 3c5799d6991..096b37de543 100644
+index 5773f4180f7..824f9ab4686 100644
 --- a/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go
 +++ b/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go
 @@ -160,6 +160,9 @@ type APIAggregator struct {
@@ -89,8 +89,8 @@ index 3c5799d6991..096b37de543 100644
 +		tracerProvider:                  c.GenericConfig.TracerProvider,
  	}
  
- 	// used later  to filter the served resource by those that have expired.
-@@ -618,6 +622,18 @@ func (s *APIAggregator) AddAPIService(apiService *v1.APIService) error {
+ 	apiGroupInfo := apiservicerest.NewRESTStorage(c.GenericConfig.MergedResourceConfig, c.GenericConfig.RESTOptionsGetter, false)
+@@ -606,6 +610,18 @@ func (s *APIAggregator) AddAPIService(apiService *v1.APIService) error {
  		return nil
  	}
  
@@ -110,7 +110,7 @@ index 3c5799d6991..096b37de543 100644
  	groupPath := "/apis/" + apiService.Spec.Group
  	groupDiscoveryHandler := &apiGroupHandler{
 diff --git a/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_proxy.go b/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_proxy.go
-index 5292ec86489..76415aeaf0d 100644
+index d95a271af76..925ab117a4f 100644
 --- a/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_proxy.go
 +++ b/staging/src/k8s.io/kube-aggregator/pkg/apiserver/handler_proxy.go
 @@ -22,6 +22,7 @@ import (
@@ -192,5 +192,5 @@ index 00000000000..f7169c0d1ab
 +	return false
 +}
 -- 
-2.47.1
+2.51.0
 

@@ -1,4 +1,4 @@
-From 8f36ef166044b4687f0ef203fb95c8b4b23f77b5 Mon Sep 17 00:00:00 2001
+From f20ecfc979a7f11eae0d26d6610c973c486c7007 Mon Sep 17 00:00:00 2001
 From: "Dr. Stefan Schimanski" <stefan.schimanski@gmail.com>
 Date: Thu, 29 Oct 2020 13:55:55 +0100
 Subject: [PATCH] UPSTREAM: <carry>: filter out CustomResourceQuota paths from
@@ -65,5 +65,5 @@ index 12c8b1ad910..13982b7b4ce 100644
  	openAPIVersionedService := handler.NewOpenAPIService(spec)
  	openAPIVersionedService.RegisterOpenAPIVersionedService("/openapi/v2", mux)
 -- 
-2.47.1
+2.51.0
 

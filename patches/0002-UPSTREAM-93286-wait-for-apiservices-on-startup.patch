@@ -1,4 +1,4 @@
-From 1cf581812c60f68ea33b815cae2afeeb6bdd9a7c Mon Sep 17 00:00:00 2001
+From ec995eea1bf441c816cd767f95dee7475a481321 Mon Sep 17 00:00:00 2001
 From: David Eads <deads@redhat.com>
 Date: Thu, 29 Oct 2020 13:55:55 +0100
 Subject: [PATCH] UPSTREAM: 93286: wait for apiservices on startup
@@ -9,7 +9,7 @@ OpenShift-Rebase-Source: 5a2488cd16c
  1 file changed, 40 insertions(+), 2 deletions(-)
 
 diff --git a/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go b/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go
-index d425ae7add0..3c5799d6991 100644
+index e69d45a77ca..5773f4180f7 100644
 --- a/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go
 +++ b/staging/src/k8s.io/kube-aggregator/pkg/apiserver/apiserver.go
 @@ -20,12 +20,15 @@ import (
@@ -36,7 +36,7 @@ index d425ae7add0..3c5799d6991 100644
  	v1 "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1"
  	v1helper "k8s.io/kube-aggregator/pkg/apis/apiregistration/v1/helper"
  	"k8s.io/kube-aggregator/pkg/apis/apiregistration/v1beta1"
-@@ -370,6 +374,33 @@ func (c completedConfig) NewWithDelegate(delegationTarget genericapiserver.Deleg
+@@ -360,6 +364,33 @@ func (c completedConfig) NewWithDelegate(delegationTarget genericapiserver.Deleg
  
  		return nil
  	})
@@ -68,9 +68,9 @@ index d425ae7add0..3c5799d6991 100644
 +		return err
 +	})
  
- 	if utilfeature.DefaultFeatureGate.Enabled(genericfeatures.AggregatedDiscoveryEndpoint) {
- 		s.discoveryAggregationController = NewDiscoveryManager(
-@@ -555,7 +586,11 @@ func (s *APIAggregator) AddAPIService(apiService *v1.APIService) error {
+ 	s.discoveryAggregationController = NewDiscoveryManager(
+ 		// Use aggregator as the source name to avoid overwriting native/CRD
+@@ -543,7 +574,11 @@ func (s *APIAggregator) AddAPIService(apiService *v1.APIService) error {
  	}
  	proxyHandler.updateAPIService(apiService)
  	if s.openAPIAggregationController != nil {
@@ -83,7 +83,7 @@ index d425ae7add0..3c5799d6991 100644
  	}
  	if s.openAPIV3AggregationController != nil {
  		s.openAPIV3AggregationController.AddAPIService(proxyHandler, apiService)
-@@ -564,7 +599,10 @@ func (s *APIAggregator) AddAPIService(apiService *v1.APIService) error {
+@@ -552,7 +587,10 @@ func (s *APIAggregator) AddAPIService(apiService *v1.APIService) error {
  		s.discoveryAggregationController.AddAPIService(apiService, proxyHandler)
  	}
  
@@ -96,5 +96,5 @@ index d425ae7add0..3c5799d6991 100644
  	s.GenericAPIServer.Handler.NonGoRestfulMux.UnlistedHandlePrefix(proxyPath+"/", proxyHandler)
  
 -- 
-2.47.1
+2.51.0
 

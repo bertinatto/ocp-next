@@ -1,4 +1,4 @@
-From 8358537cfd0636c1dc85ffdce56e5377440ae5c8 Mon Sep 17 00:00:00 2001
+From d2e23a98c8c5285b2c3ac393a62e63a832232f67 Mon Sep 17 00:00:00 2001
 From: David Eads <deads@redhat.com>
 Date: Thu, 29 Oct 2020 13:55:56 +0100
 Subject: [PATCH] UPSTREAM: <carry>: kube-apiserver: priorize some CRD groups
@@ -45,5 +45,5 @@ index 00000000000..ea989b6e1ed
 +	}
 +}
 -- 
-2.47.1
+2.51.0
 
