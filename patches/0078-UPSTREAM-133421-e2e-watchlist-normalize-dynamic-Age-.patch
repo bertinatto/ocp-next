@@ -1,0 +1,89 @@
+From 8b7a58ac6a74ef43ede6090f681734fac66ebcf3 Mon Sep 17 00:00:00 2001
+From: Fabio Bertinatto <fbertina@redhat.com>
+Date: Thu, 9 Oct 2025 10:26:24 -0300
+Subject: [PATCH] UPSTREAM: 133421: e2e/watchlist: normalize dynamic Age column
+ in Table test to prevent test flake
+
+---
+ test/e2e/apimachinery/watchlist.go | 48 +++++++++++++++++++++++++++---
+ 1 file changed, 44 insertions(+), 4 deletions(-)
+
+diff --git a/test/e2e/apimachinery/watchlist.go b/test/e2e/apimachinery/watchlist.go
+index d1a850d8066..e3715a15665 100644
+--- a/test/e2e/apimachinery/watchlist.go
++++ b/test/e2e/apimachinery/watchlist.go
+@@ -252,10 +252,19 @@ var _ = SIGDescribe("API Streaming (aka. WatchList)", framework.WithFeatureGate(
+ 		framework.ExpectNoError(err)
+ 		defer w.Stop()
+ 
+-		for _, expectedSecret := range expectedSecrets {
+-			expectEvent(w, watch.Added, expectedSecret)
++		var ageColIndex int
++		for i, expectedSecret := range expectedSecrets {
++			actualSecret := retrieveObjFromEventOfType(w, watch.Added)
++			// clean the Age column value because it's dynamic
++			// and causes flakes in equality checks.
++			if i == 0 {
++				ageColIndex = getAgeColumnIndex(expectedSecret)
++			}
++			cleanedExpectedSecret := removeAgeColumnValueAtIndex(expectedSecret, ageColIndex)
++			cleanedActualSecret := removeAgeColumnValueAtIndex(actualSecret, ageColIndex)
++			gomega.Expect(cmp.Equal(cleanedExpectedSecret, cleanedActualSecret)).To(gomega.BeTrueBecause("received object must match expected (ignoring dynamic 'Age' column)"))
+ 		}
+-		rawBookmark := retrieveEventOfType(w, watch.Bookmark)
++		rawBookmark := retrieveObjFromEventOfType(w, watch.Bookmark)
+ 		if !hasTableObjectInitialEventsAnnotationInBookmarkObj(rawBookmark) {
+ 			framework.Failf("expected the bookmark object to contain the required annotation, obj: %v", rawBookmark)
+ 		}
+@@ -452,12 +461,13 @@ func toPartialObjectMetadata(rawItems []interface{}) ([]*metav1.PartialObjectMet
+ 	return ret, nil
+ }
+ 
+-func retrieveEventOfType(watch watch.Interface, expectedType watch.EventType) runtime.Object {
++func retrieveObjFromEventOfType(watch watch.Interface, expectedType watch.EventType) runtime.Object {
+ 	select {
+ 	case event, ok := <-watch.ResultChan():
+ 		if !ok {
+ 			framework.Failf("watch closed unexpectedly")
+ 		}
++		framework.Logf("Got : %v %v", event.Type, event.Object)
+ 		if event.Type != expectedType {
+ 			framework.Failf("unexpected watch event type: %v, expected: %v", event.Type, expectedType)
+ 		}
+@@ -535,3 +545,33 @@ func removeColumnDefinitionsFromTable(rawObject *unstructured.Unstructured) *uns
+ 	framework.ExpectNoError(err)
+ 	return &unstructured.Unstructured{Object: rawTable}
+ }
++
++func getAgeColumnIndex(rawObj runtime.Object) int {
++	table, err := decodeIntoTable(rawObj)
++	framework.ExpectNoError(err)
++
++	for i, col := range table.ColumnDefinitions {
++		if col.Name == "Age" {
++			return i
++		}
++	}
++	return -1
++}
++
++func removeAgeColumnValueAtIndex(rawObj runtime.Object, ageColIndex int) runtime.Object {
++	if ageColIndex == -1 {
++		return rawObj
++	}
++
++	table, err := decodeIntoTable(rawObj)
++	framework.ExpectNoError(err)
++
++	for i := range table.Rows {
++		cells := table.Rows[i].Cells
++		if ageColIndex < len(cells) {
++			cells[ageColIndex] = ""
++		}
++	}
++
++	return table
++}
+-- 
+2.51.0
+

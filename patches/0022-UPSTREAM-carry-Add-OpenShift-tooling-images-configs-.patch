@@ -1,4 +1,4 @@
-From 417d433290c26311a22098009aaa40cbc8496113 Mon Sep 17 00:00:00 2001
+From 1cfe71a5328295bbac610775edaab17e1c9ea7e9 Mon Sep 17 00:00:00 2001
 From: Maru Newby <marun@redhat.com>
 Date: Thu, 29 Oct 2020 13:56:00 +0100
 Subject: [PATCH] UPSTREAM: <carry>: Add OpenShift tooling, images, configs and
@@ -700,8 +700,8 @@ This environment variable has existed for ~5 years but does not appear to have f
  openshift-hack/build-go.sh                    |    21 +
  openshift-hack/build-rpms.sh                  |   131 +
  openshift-hack/cmd/go-imports-diff/main.go    |    74 +
- .../cmd/k8s-tests-ext/disabled_tests.go       |   228 +
- .../k8s-tests-ext/environment_selectors.go    |   289 +
+ .../cmd/k8s-tests-ext/disabled_tests.go       |   249 +
+ .../k8s-tests-ext/environment_selectors.go    |   296 +
  openshift-hack/cmd/k8s-tests-ext/k8s-tests.go |   205 +
  openshift-hack/cmd/k8s-tests-ext/labels.go    |    60 +
  openshift-hack/cmd/k8s-tests-ext/provider.go  |   156 +
@@ -761,7 +761,7 @@ This environment variable has existed for ~5 years but does not appear to have f
  .../examples/hack/verify-codegen.sh           |     2 +
  .../src/k8s.io/code-generator/kube_codegen.sh |     1 +
  test/typecheck/main.go                        |     4 +-
- 96 files changed, 102776 insertions(+), 73 deletions(-)
+ 96 files changed, 102804 insertions(+), 73 deletions(-)
  create mode 100644 .ci-operator.yaml
  create mode 100644 .openshift-tests-extension/openshift_payload_hyperkube.json
  create mode 100644 .snyk
@@ -82661,10 +82661,10 @@ index 00000000000..6d7ec96f55c
 +}
 diff --git a/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go b/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go
 new file mode 100644
-index 00000000000..31567c454c2
+index 00000000000..7e2130e6bae
 --- /dev/null
 +++ b/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,249 @@
 +package main
 +
 +import (
@@ -82674,14 +82674,12 @@ index 00000000000..31567c454c2
 +
 +// filterOutDisabledSpecs returns the specs with those that are disabled removed from the list
 +func filterOutDisabledSpecs(specs et.ExtensionTestSpecs) et.ExtensionTestSpecs {
-+	var disabledByReason = map[string][]string{
++	disabledByReason := map[string][]string{
 +		"Alpha": { // alpha features that are not gated
 +			"[Feature:StorageVersionAPI]",
 +			"[Feature:ClusterTrustBundle]",
-+			"[Feature:DynamicResourceAllocation]",
 +			"[sig-cli] Kubectl client Kubectl prune with applyset should apply and prune objects", // Alpha feature since k8s 1.27
 +			// 4.19
-+			"[Feature:PodLevelResources]",
 +			"[Feature:PodLogsQuerySplitStreams]",
 +			// 4.20
 +			"[Feature:CBOR]",
@@ -82826,17 +82824,30 @@ index 00000000000..31567c454c2
 +
 +			// https://issues.redhat.com/browse/OCPBUGS-45273
 +			"[sig-network] Services should implement NodePort and HealthCheckNodePort correctly when ExternalTrafficPolicy changes",
-+		},
-+		// tests that need to be temporarily disabled while the rebase is in progress.
-+		"RebaseInProgress": {
++
 +			// https://issues.redhat.com/browse/OCPBUGS-7297
 +			"DNS HostNetwork should resolve DNS of partial qualified names for services on hostNetwork pods with dnsPolicy",
 +
 +			// https://issues.redhat.com/browse/OCPBUGS-45275
 +			"[sig-network] Connectivity Pod Lifecycle should be able to connect to other Pod from a terminating Pod",
 +
-+			// https://issues.redhat.com/browse/OCPBUGS-17194
-+			"[sig-node] ImageCredentialProvider [Feature:KubeletCredentialProviders] should be able to create pod with image credentials fetched from external credential provider",
++			// https://issues.redhat.com/browse/OCPBUGS-61376
++			"[sig-autoscaling] [Feature:HPA] Horizontal pod autoscaling",
++		},
++		// tests that need to be temporarily disabled while the rebase is in progress.
++		"RebaseInProgress": {
++			// https://issues.redhat.com/browse/OCPBUGS-61515
++			"[sig-scheduling] SchedulerPreemption [Serial] validates various priority Pods preempt expectedly with the async preemption [Feature:SchedulerAsyncPreemption] [FeatureGate:SchedulerAsyncPreemption] [Beta]",
++
++			// https://issues.redhat.com/browse/OCPBUGS-61377
++			"[sig-cli] kubectl kuberc given preferences should be applied",
++			"[sig-cli] kubectl kuberc given preferences should be ignored when flags are explicitly passed",
++
++			// https://issues.redhat.com/browse/OCPBUGS-61378
++			"[sig-network] Conntrack should be able to cleanup conntrack entries when UDP service target port changes for a NodePort service",
++
++			// https://issues.redhat.com/browse/OCPBUGS-63045
++			"[sig-node] [Serial] Pod InPlace Resize Container (deferred-resizes) [FeatureGate:InPlacePodVerticalScaling]",
 +		},
 +		// tests that may work, but we don't support them
 +		"Unsupported": {
@@ -82851,6 +82862,16 @@ index 00000000000..31567c454c2
 +			"[sig-storage] In-tree Volumes [Driver: vsphere] [Testpattern: Dynamic PV (delayed binding)] topology should provision a volume and schedule a pod with AllowedTopologies",
 +			"[sig-storage] In-tree Volumes [Driver: vsphere] [Testpattern: Dynamic PV (immediate binding)] topology should fail to schedule a pod which has topologies that conflict with AllowedTopologies",
 +			"[sig-storage] In-tree Volumes [Driver: vsphere] [Testpattern: Dynamic PV (immediate binding)] topology should provision a volume and schedule a pod with AllowedTopologies",
++
++			// May become conformance in 4.22+, will need to revisit per https://issues.redhat.com/browse/OCPBUGS-61380
++			"[sig-network] Services should support named targetPorts that resolve to different ports on different endpoints",
++
++			// https://issues.redhat.com/browse/OCPBUGS-17194
++			"[sig-node] ImageCredentialProvider [Feature:KubeletCredentialProviders] should be able to create pod with image credentials fetched from external credential provider",
++
++			// https://issues.redhat.com/browse/OCPBUGS-61381
++			// We should not run v1beta{1,2} tests because we are not currently serving them, not even in TechPreviewNoUpgrade
++			"[Feature:DynamicResourceAllocation] with v1beta",
 +		},
 +		// tests too slow to be part of conformance
 +		"Slow": {
@@ -82895,10 +82916,10 @@ index 00000000000..31567c454c2
 +}
 diff --git a/openshift-hack/cmd/k8s-tests-ext/environment_selectors.go b/openshift-hack/cmd/k8s-tests-ext/environment_selectors.go
 new file mode 100644
-index 00000000000..89c54183519
+index 00000000000..f4cb479a9d8
 --- /dev/null
 +++ b/openshift-hack/cmd/k8s-tests-ext/environment_selectors.go
-@@ -0,0 +1,289 @@
+@@ -0,0 +1,296 @@
 +package main
 +
 +import (
@@ -82936,6 +82957,13 @@ index 00000000000..89c54183519
 +	// Just remove this check + notify the OCP storage team.
 +	specs.Select(et.NameContains("[Feature:SELinuxMountReadWriteOncePodOnly]")).
 +		Exclude(et.FeatureGateEnabled(string(features.SELinuxMount)))
++
++	// DynamicResourceAllocation is only enabled in Technology Preview clusters as of 1.34 rebase,
++	// see https://issues.redhat.com/browse/OCPBUGS-61381 for context
++	specs.Select(et.NameContains("[FeatureGate:DynamicResourceAllocation]")).
++		Exclude(et.FeatureGateDisabled(string(features.DynamicResourceAllocation)))
++	specs.Select(et.NameContains("[sig-node] [DRA]")).
++		Exclude(et.FeatureGateDisabled(string(features.DynamicResourceAllocation)))
 +}
 +
 +// filterByPlatform is a helper function to do, simple, "NameContains" filtering on tests by platform
@@ -103821,7 +103849,7 @@ index 00000000000..ba801646224
 +make test-integration
 diff --git a/openshift-hack/test-kubernetes-e2e.sh b/openshift-hack/test-kubernetes-e2e.sh
 new file mode 100755
-index 00000000000..9e7ed7796e5
+index 00000000000..5157557d9d4
 --- /dev/null
 +++ b/openshift-hack/test-kubernetes-e2e.sh
 @@ -0,0 +1,93 @@
@@ -103858,7 +103886,7 @@ index 00000000000..9e7ed7796e5
 +TEST_SUITE="${TEST_SUITE:-parallel}"
 +COMMON_SKIPS="\[Slow\]|\[Disruptive\]|\[Flaky\]|\[Disabled:.+\]|\[Skipped:${PLATFORM}\]|${NETWORK_SKIPS}"
 +# Skip tests for features that require a TechPreview cluster. TODO: Remove when the feature is enabled by default.
-+COMMON_SKIPS="\[OCPFeatureGate:VolumeGroupSnapshot\]|\[Feature:OffByDefault\]|${COMMON_SKIPS}"
++COMMON_SKIPS="\[OCPFeatureGate:VolumeGroupSnapshot\]|\[Feature:OffByDefault\]|\[DRA\]|${COMMON_SKIPS}"
 +
 +case "${TEST_SUITE}" in
 +serial)
