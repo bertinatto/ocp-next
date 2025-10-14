@@ -9,6 +9,7 @@ import (
 func updateDependencies(workTree string) error {
 	deps := [][]string{
 		{"github.com/onsi/ginkgo/v2=github.com/openshift/onsi-ginkgo/v2", "v2.21-openshift-4.21"},
+		{"github.com/opencontainers/cgroups", "v0.0.3"},
 		// {"github.com/openshift/api=github.com/bertinatto/api", "bump-v1.33"},
 		// {"github.com/openshift/client-go=github.com/bertinatto/client-go", "bump-v1.33"},
 		// {"github.com/openshift/library-go=github.com/bertinatto/library-go", "bump-v1.33"},

@@ -1,16 +1,16 @@
-From c3af12386780d3b25b27af8f4da90e4dcc00facd Mon Sep 17 00:00:00 2001
+From 453a1312ed91da85267da1b90fda8c671007c28f Mon Sep 17 00:00:00 2001
 From: Jacob See <5027680+jacobsee@users.noreply.github.com>
 Date: Tue, 30 Sep 2025 10:56:09 -0700
 Subject: [PATCH] UPSTREAM: <drop>: temporarily move past failing tests
 
 ---
- .../cmd/k8s-tests-ext/disabled_tests.go       | 26 ++++++++++++++++---
- .../k8s-tests-ext/environment_selectors.go    |  7 +++++
+ .../cmd/k8s-tests-ext/disabled_tests.go       | 37 +++++++++++++++----
+ .../k8s-tests-ext/environment_selectors.go    |  7 ++++
  openshift-hack/test-kubernetes-e2e.sh         |  2 +-
- 3 files changed, 31 insertions(+), 4 deletions(-)
+ 3 files changed, 37 insertions(+), 9 deletions(-)
 
 diff --git a/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go b/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go
-index 31567c454c2..ac2b9a1f850 100644
+index 31567c454c2..3717c3c7f38 100644
 --- a/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go
 +++ b/openshift-hack/cmd/k8s-tests-ext/disabled_tests.go
 @@ -7,14 +7,12 @@ import (
@@ -29,23 +29,27 @@ index 31567c454c2..ac2b9a1f850 100644
  			"[Feature:PodLogsQuerySplitStreams]",
  			// 4.20
  			"[Feature:CBOR]",
-@@ -159,6 +157,9 @@ func filterOutDisabledSpecs(specs et.ExtensionTestSpecs) et.ExtensionTestSpecs {
+@@ -159,17 +157,34 @@ func filterOutDisabledSpecs(specs et.ExtensionTestSpecs) et.ExtensionTestSpecs {
  
  			// https://issues.redhat.com/browse/OCPBUGS-45273
  			"[sig-network] Services should implement NodePort and HealthCheckNodePort correctly when ExternalTrafficPolicy changes",
+-		},
+-		// tests that need to be temporarily disabled while the rebase is in progress.
+-		"RebaseInProgress": {
 +
+ 			// https://issues.redhat.com/browse/OCPBUGS-7297
+ 			"DNS HostNetwork should resolve DNS of partial qualified names for services on hostNetwork pods with dnsPolicy",
+ 
+ 			// https://issues.redhat.com/browse/OCPBUGS-45275
+ 			"[sig-network] Connectivity Pod Lifecycle should be able to connect to other Pod from a terminating Pod",
+ 
+-			// https://issues.redhat.com/browse/OCPBUGS-17194
+-			"[sig-node] ImageCredentialProvider [Feature:KubeletCredentialProviders] should be able to create pod with image credentials fetched from external credential provider",
 +			// https://issues.redhat.com/browse/OCPBUGS-61376
 +			"[sig-autoscaling] [Feature:HPA] Horizontal pod autoscaling",
- 		},
- 		// tests that need to be temporarily disabled while the rebase is in progress.
- 		"RebaseInProgress": {
-@@ -170,6 +171,22 @@ func filterOutDisabledSpecs(specs et.ExtensionTestSpecs) et.ExtensionTestSpecs {
- 
- 			// https://issues.redhat.com/browse/OCPBUGS-17194
- 			"[sig-node] ImageCredentialProvider [Feature:KubeletCredentialProviders] should be able to create pod with image credentials fetched from external credential provider",
-+
-+			// Below this line is new for 1.34 rebase
-+
++		},
++		// tests that need to be temporarily disabled while the rebase is in progress.
++		"RebaseInProgress": {
 +			// https://issues.redhat.com/browse/OCPBUGS-61515
 +			"[sig-scheduling] SchedulerPreemption [Serial] validates various priority Pods preempt expectedly with the async preemption [Feature:SchedulerAsyncPreemption] [FeatureGate:SchedulerAsyncPreemption] [Beta]",
 +
@@ -59,16 +63,22 @@ index 31567c454c2..ac2b9a1f850 100644
 +			// https://issues.redhat.com/browse/OCPBUGS-61381
 +			// We should not run v1beta{1,2} tests because we are not currently serving them, not even in TechPreviewNoUpgrade
 +			"[Feature:DynamicResourceAllocation] with v1beta",
++
++			// https://issues.redhat.com/browse/OCPBUGS-63045
++			"[sig-node] [Serial] Pod InPlace Resize Container (deferred-resizes) [FeatureGate:InPlacePodVerticalScaling]",
  		},
  		// tests that may work, but we don't support them
  		"Unsupported": {
-@@ -184,6 +201,9 @@ func filterOutDisabledSpecs(specs et.ExtensionTestSpecs) et.ExtensionTestSpecs {
+@@ -184,6 +199,12 @@ func filterOutDisabledSpecs(specs et.ExtensionTestSpecs) et.ExtensionTestSpecs {
  			"[sig-storage] In-tree Volumes [Driver: vsphere] [Testpattern: Dynamic PV (delayed binding)] topology should provision a volume and schedule a pod with AllowedTopologies",
  			"[sig-storage] In-tree Volumes [Driver: vsphere] [Testpattern: Dynamic PV (immediate binding)] topology should fail to schedule a pod which has topologies that conflict with AllowedTopologies",
  			"[sig-storage] In-tree Volumes [Driver: vsphere] [Testpattern: Dynamic PV (immediate binding)] topology should provision a volume and schedule a pod with AllowedTopologies",
 +
 +			// May become conformance in 4.22+, will need to revisit per https://issues.redhat.com/browse/OCPBUGS-61380
 +			"[sig-network] Services should support named targetPorts that resolve to different ports on different endpoints",
++
++			// https://issues.redhat.com/browse/OCPBUGS-17194
++			"[sig-node] ImageCredentialProvider [Feature:KubeletCredentialProviders] should be able to create pod with image credentials fetched from external credential provider",
  		},
  		// tests too slow to be part of conformance
  		"Slow": {
