@@ -10,20 +10,21 @@ func updateDependencies(workTree string) error {
 	deps := [][]string{
 		{"github.com/onsi/ginkgo/v2=github.com/openshift/onsi-ginkgo/v2", "v2.21-openshift-4.21"},
 		{"github.com/opencontainers/cgroups", "v0.0.3"},
+		// Final
+		{"github.com/openshift/api", "264e80a2b6e74bdab2212839a617974aa378d2e3"},
+		{"github.com/openshift/client-go", "db0dee36e2355947f6e1af7f47b27e3180e5e86e"},
+		{"github.com/openshift/library-go", "6fc7a74b67c5bda76065006dc899265f7f5ed823"},
+		{"github.com/openshift/apiserver-library-go", "79d04067059d345a004c98459dbf54a5378cecdb"},
+		// Me
 		// {"github.com/openshift/api=github.com/bertinatto/api", "bump-v1.33"},
 		// {"github.com/openshift/client-go=github.com/bertinatto/client-go", "bump-v1.33"},
 		// {"github.com/openshift/library-go=github.com/bertinatto/library-go", "bump-v1.33"},
 		// {"github.com/openshift/apiserver-library-go=github.com/bertinatto/apiserver-library-go", "bump-v1.33"},
-		// FIXME
-		// {"github.com/openshift/api", "926605d3338b808c9fea75aa860a304cf628dd94"},
-		// {"github.com/openshift/client-go", "396b36f983ee66eb8d368767cbec950fe4aa70c0"},
-		// {"github.com/openshift/library-go", "73c7662bc565a14ab39c05b4d46b45e86b5191f0"},
-		// {"github.com/openshift/apiserver-library-go", "f0d44ef6e53b49bd864c035752191a85b293af14"},
 		// Jacob
-		{"github.com/openshift/api=github.com/jacobsee/openshift-api", "rebase-1.34"},
-		{"github.com/openshift/client-go=github.com/jacobsee/client-go", "rebase-1.34"},
-		{"github.com/openshift/library-go=github.com/jacobsee/library-go", "rebase-1.34"},
-		{"github.com/openshift/apiserver-library-go=github.com/jacobsee/apiserver-library-go", "rebase-1.34"},
+		// {"github.com/openshift/api=github.com/jacobsee/openshift-api", "rebase-1.34"},
+		// {"github.com/openshift/client-go=github.com/jacobsee/client-go", "rebase-1.34"},
+		// {"github.com/openshift/library-go=github.com/jacobsee/library-go", "rebase-1.34"},
+		// {"github.com/openshift/apiserver-library-go=github.com/jacobsee/apiserver-library-go", "rebase-1.34"},
 	}
 
 	for i := range deps {
